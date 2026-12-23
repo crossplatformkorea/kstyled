@@ -11,7 +11,7 @@ Create styled components using template literals.
 ```tsx
 styled(Component)`css styles`
 styled(Component).attrs(props)`css styles`
-styled<Props>(Component)`css styles`
+styled(Component)<Props>`css styles`
 ```
 
 ### Parameters
@@ -64,7 +64,7 @@ const theme = {
     primary: '#007AFF',
     text: '#000',
   },
-  spacing: {
+  space: {
     md: 16,
   },
 };
@@ -88,7 +88,9 @@ const theme = useTheme();
 
 ### Returns
 
-The current theme object from the nearest `ThemeProvider`.
+The current theme object from the nearest `ThemeProvider`. It throws when there
+is none. Styled components do not need a provider: without one, `p.theme` has
+empty `colors`, `space`, `radii`, `fontSizes` and `fonts` objects.
 
 ### Example
 
@@ -96,10 +98,11 @@ The current theme object from the nearest `ThemeProvider`.
 import { useTheme } from 'kstyled';
 
 function MyComponent() {
-  const theme = useTheme();
+  // Or useTheme() after extending DefaultTheme, see below.
+  const theme = useTheme<typeof appTheme>();
 
   return (
-    <View style={{ padding: theme.spacing.md }}>
+    <View style={{ padding: theme.space.md }}>
       <Text style={{ color: theme.colors.text }}>
         Themed text
       </Text>
@@ -160,9 +163,12 @@ function DynamicText({ isActive }: { isActive: boolean }) {
 
 ### Notes
 
-- Processes CSS at **runtime** (not compile-time like `styled`)
-- Best for highly dynamic styles or one-off components
-- For reusable components with static styles, use `styled` instead
+- Compiled at build time like `styled`: the static part becomes a StyleSheet
+  entry, and only the interpolated values are computed on each render
+- Does not receive props or a theme. Read them before the template, for example
+  with `useTheme()`
+- Can be interpolated into another template as a set of declarations
+- For reusable components, use `styled` instead
 - See [CSS Inline Styling](/kstyled/guides/css-inline) guide for more examples
 
 ## attrs
@@ -205,7 +211,7 @@ const Button = styled.Pressable.attrs<{ $size?: 'small' | 'large' }>(
 
 ### DefaultTheme
 
-Extend this interface to add type safety to your theme:
+Extend this interface to describe your theme. Declare each property in it:
 
 ```tsx
 declare module 'kstyled' {
@@ -214,12 +220,16 @@ declare module 'kstyled' {
       primary: string;
       text: string;
     };
-    spacing: {
+    space: {
       md: number;
     };
   }
 }
 ```
+
+`interface DefaultTheme extends MyTheme {}` works only for properties that
+kstyled does not declare itself (`colors`, `space`, `radii`, `fontSizes` and
+`fonts`). Describe those with a type literal or a `type`, not an `interface`.
 
 ### StyledComponent
 

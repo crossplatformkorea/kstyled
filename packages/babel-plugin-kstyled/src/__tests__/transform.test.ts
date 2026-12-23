@@ -706,9 +706,9 @@ describe('babel-plugin-kstyled', () => {
         import { View } from 'react-native';
 
         const Flex = styled(View)\`
+          gap: 8px;
           row-gap: 8px;
           column-gap: 8px;
-          gap: 8px;
           align-content: flex-start;
         \`;
       `;
@@ -903,5 +903,203 @@ describe('babel-plugin-kstyled', () => {
       expect(output).toContain('marginLeft: -5');
       expect(output).toContain('top: -20');
     });
+  });
+
+  describe('Imports and scope', () => {
+    const count = (text: string, part: string) => text.split(part).length - 1;
+
+    test('should follow import aliases', () => {
+      const output = transform(`
+        import { styled as s, css as c, styled } from 'kstyled';
+        const A = s.View\`opacity: 1;\`;
+        const B = styled.View\`opacity: 1;\`;
+        const C = (x) => c\`opacity: \${x};\`;
+      `);
+
+      expect(output).toContain('s(_View).__withStyles');
+      expect(output).toContain('styled(_View).__withStyles');
+      expect(output).toContain('c.__normalizeStyleValue("opacity", x)');
+      expect(output).not.toContain('`');
+    });
+
+    test('should compile namespace imports', () => {
+      const output = transform(`
+        import * as K from 'kstyled';
+        const A = K.styled.View\`opacity: 1;\`;
+        const B = (x) => K.css\`opacity: \${x};\`;
+      `);
+
+      expect(output).toContain('K.styled(_View).__withStyles');
+      expect(output).toContain('K.css.__normalizeStyleValue("opacity", x)');
+    });
+
+    test('should leave shadowed names alone', () => {
+      const output = transform(`
+        import { css, styled } from 'kstyled';
+        const a = (css) => css\`color: red;\`;
+        const b = (styled) => styled.View\`color: red;\`;
+        const c = css\`color: red;\`;
+      `);
+
+      expect(output).toContain('css => css`color: red;`');
+      expect(output).toContain('styled => styled.View`color: red;`');
+      expect(output).toContain('const c = __ks0.base');
+    });
+
+    test('should ignore the same names from another package', () => {
+      const output = transform(`
+        import { css } from 'other';
+        import { styled } from 'kstyled';
+        const a = css\`color: red;\`;
+        const B = styled.View\`opacity: 1;\`;
+      `);
+
+      expect(output).toContain('css`color: red;`');
+    });
+
+    test('should not capture a variable named p', () => {
+      const output = transform(`
+        import { styled } from 'kstyled';
+        const p = { size: 4 };
+        const A = styled.View\`
+          width: \${p.size}px;
+          color: \${(p) => p.$color};
+        \`;
+      `);
+
+      expect(output).toContain('getDynamicPatch: _props =>');
+      expect(output).toContain('width: p.size');
+      expect(output).toContain('(p => p.$color)(_props)');
+    });
+
+    test('should add each import once and avoid taken names', () => {
+      const output = transform(`
+        import { styled } from 'kstyled';
+        const __ks0 = 'mine';
+        const A = styled.View\`opacity: 1;\`;
+        const B = styled.View\`opacity: 0.5;\`;
+        export { __ks0 };
+      `);
+
+      expect(count(output, 'View as _View')).toBe(1);
+      expect(count(output, 'const __ks0 =')).toBe(1);
+      expect(output.indexOf('opacity: 1')).toBeLessThan(
+        output.indexOf('opacity: 0.5')
+      );
+    });
+
+    test('should not change its own output', () => {
+      const once = transform(`
+        import { styled, css } from 'kstyled';
+        const A = styled.View\`padding: 4px 8px; color: \${(p) => p.$c};\`;
+        const b = (x) => css\`opacity: 1; color: \${x};\`;
+      `);
+
+      expect(transform(once)).toBe(once);
+    });
+
+    test('should start every file from scratch', () => {
+      const input = `
+        import { styled } from 'kstyled';
+        const A = styled.View\`opacity: 1; border: \${x} solid red;\`;
+      `;
+
+      expect(transform(input)).toBe(transform(input));
+    });
+  });
+
+  describe('Diagnostics', () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    test('should compile chained attrs', () => {
+      const output = transform(
+        `
+        import { styled } from 'kstyled';
+        const A = styled.View.attrs({ a: 1 }).attrs((p) => ({ b: 2 }))\`
+          opacity: 1;
+        \`;
+      `,
+        { strict: true }
+      );
+
+      expect(output).toContain('.__withStyles(');
+      expect(output).not.toContain('`');
+    });
+
+    test('should fail in strict mode when attrs is not called', () => {
+      const input = `
+        import { styled } from 'kstyled';
+        const A = styled.View.attrs\`opacity: 1;\`;
+      `;
+
+      expect(() => transform(input, { strict: true })).toThrow(
+        '.attrs must be called before the template'
+      );
+    });
+
+    test.each([
+      ['color red;', '"color red" is not a declaration'],
+      ['color: red\n opacity: 1;', 'looks like it is missing a semicolon'],
+      ['&:hover { color: red; }', 'nested block "&:hover { ... }"'],
+    ])('should point at %j', (css, message) => {
+      transform(
+        `import { styled } from 'kstyled';\nconst A = styled.View\`${css}\`;`
+      );
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('test.tsx:2:11');
+      expect(warn.mock.calls[0][0]).toContain(message);
+    });
+
+    test('should not warn about valid CSS', () => {
+      transform(`
+        import { styled } from 'kstyled';
+        const A = styled.View\`
+          /* a: b */
+          color: \${(p) => p.$c}; // note
+          \${(p) => p.$mixin}
+          box-shadow:
+            0 1px 2px red,
+            0 2px 4px blue;
+        \`;
+      `);
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  test('should map generated code back to the template', () => {
+    const code = [
+      "import { styled } from 'kstyled';",
+      '',
+      'const A = styled.View`opacity: 1; width: ${(p) => p.$w}px;`;',
+    ].join('\n');
+    const result = transformSync(code, {
+      plugins: [[plugin, {}]],
+      filename: 'test.js',
+      configFile: false,
+      sourceMaps: true,
+    });
+    const lines = (result?.code || '').split('\n');
+    const decoded = result!.map!;
+    expect(decoded.sources).toEqual(['test.js']);
+    const { TraceMap, originalPositionFor } = jest.requireActual<
+      typeof import('@jridgewell/trace-mapping')
+    >('@jridgewell/trace-mapping');
+    const map = new TraceMap(JSON.stringify(decoded));
+    for (const text of ['StyleSheet.create(', 'p.$w', '__withStyles(']) {
+      const line = lines.findIndex((entry) => entry.includes(text));
+      expect(line).toBeGreaterThan(-1);
+      expect(
+        originalPositionFor(map, {
+          line: line + 1,
+          column: lines[line].indexOf(text),
+        }).line
+      ).toBe(3);
+    }
   });
 });

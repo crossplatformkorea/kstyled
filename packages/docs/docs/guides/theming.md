@@ -66,7 +66,8 @@ const Button = styled.Pressable`
 
 ## TypeScript theme types
 
-You can easily extend the theme type with module augmentation:
+Describe your theme once with module augmentation. Declare each property, because
+`colors` is already declared by kstyled:
 
 ```tsx
 // theme.ts
@@ -93,15 +94,18 @@ export type CustomAppTheme = typeof theme;
 import type {CustomAppTheme} from './theme';
 
 declare module 'kstyled' {
-  export interface DefaultTheme extends CustomAppTheme {}
+  export interface DefaultTheme {
+    colors: CustomAppTheme['colors'];
+    spacing: CustomAppTheme['spacing'];
+  }
 }
 ```
 
-Now you'll get full TypeScript autocomplete for theme values:
+Theme values are now checked and completed:
 
 ```tsx
 const Button = styled.Pressable`
-  background-color: ${p => p.theme.colors.primary}; // ✅ Autocomplete works!
+  background-color: ${p => p.theme.colors.primary};
   padding: ${p => p.theme.spacing.md}px;
 `;
 ```
@@ -152,7 +156,8 @@ export default function App() {
 
 ## useTheme hook
 
-Access theme values in regular components:
+Access theme values in regular components. `useTheme` throws without a
+`ThemeProvider`:
 
 ```tsx
 import { useTheme } from 'kstyled';

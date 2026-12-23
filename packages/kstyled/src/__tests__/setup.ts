@@ -15,7 +15,10 @@ jest.mock('react-native', () => {
     flatten: (style: any) => {
       if (!style) return {};
       if (Array.isArray(style)) {
-        return style.reduce((acc, s) => ({ ...acc, ...StyleSheet.flatten(s) }), {});
+        return style.reduce(
+          (acc, s) => ({ ...acc, ...StyleSheet.flatten(s) }),
+          {}
+        );
       }
       return style;
     },
@@ -50,7 +53,13 @@ jest.mock('react-native', () => {
 
 // Suppress console warnings during tests
 const originalWarn = console.warn;
+const originalError = console.error;
 beforeAll(() => {
+  console.error = (...args: any[]) => {
+    if (!String(args[0]).includes('react-test-renderer is deprecated')) {
+      originalError(...args);
+    }
+  };
   console.warn = (...args: any[]) => {
     const message = args[0];
     // Only suppress kstyled runtime warnings
@@ -63,4 +72,5 @@ beforeAll(() => {
 
 afterAll(() => {
   console.warn = originalWarn;
+  console.error = originalError;
 });

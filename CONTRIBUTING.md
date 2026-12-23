@@ -6,8 +6,9 @@ Thank you for your interest in contributing! This document provides guidelines a
 
 ### Prerequisites
 
-- Node.js >= 18
-- pnpm >= 8 (or bun >= 1.0)
+- Node.js >= 22.13 (React Native 0.88 and Expo 58 need it; the published
+  packages support Node.js 18)
+- pnpm 8, through Corepack (or bun >= 1.0)
 - Git
 
 ### Getting Started
@@ -54,8 +55,8 @@ Thank you for your interest in contributing! This document provides guidelines a
 ```sh
 kstyled/
 ├── packages/
-│   ├── kstyled/ # Runtime library (styled, ThemeProvider, etc.)
-│   ├── babel-plugin-kstyled/ # Babel transformation plugin
+│   ├── kstyled/               # Runtime library (styled, ThemeProvider, etc.)
+│   ├── babel-plugin-kstyled/  # Babel transformation plugin
 │   ├── example/               # Expo example app for testing
 │   └── docs/                  # Documentation (Docusaurus)
 ├── pnpm-workspace.yaml        # pnpm workspace configuration
@@ -76,15 +77,16 @@ kstyled/
 2. Make your changes in the appropriate package:
    - Runtime changes: `packages/kstyled/src/`
    - Babel plugin changes: `packages/babel-plugin-kstyled/src/`
+   - What a CSS declaration means: `packages/kstyled/src/css-core.ts`. The
+     runtime and the Babel plugin share it, so compiled and uncompiled
+     templates give the same style
    - Example app changes: `packages/example/app/`
    - Documentation: `packages/docs/docs/`
 
 3. Build and test your changes:
 
    ```bash
-   pnpm build
-   pnpm typecheck
-   pnpm lint
+   pnpm check
    ```
 
 4. Test in the example app:
@@ -129,7 +131,7 @@ Use the pre-configured launch tasks:
 
 1. `Cmd+Shift+D` (Run and Debug panel)
 2. Select **"Run Android"** or **"Run iOS"** - Metro starts automatically
-3. After Metro is running, select **"Run Web"** to open browser (reuses Metro)
+3. Select **"Run Web"** to open the app in a browser
 
 #### Port Conflicts
 
@@ -171,9 +173,33 @@ pnpm lint
 
 ## Testing
 
+### Automated Tests
+
+```bash
+pnpm test
+```
+
+For anything about CSS, add a row to
+`packages/kstyled/src/__tests__/parity.test.tsx`. Every row runs compiled and
+through the runtime parser, as a styled component and as a `css` style.
+
+### Benchmark
+
+```bash
+pnpm build
+node scripts/benchmark.js             # this build
+node scripts/benchmark.js <directory> # against another build
+```
+
+### Trying a Change in Another App
+
+```bash
+pnpm kstyled:copy ../my-app # default: ../cpk-ui
+```
+
 ### Manual Testing
 
-The example app (`packages/example/`) is the primary way to test changes:
+Use the example app (`packages/example/`) to see changes on a device:
 
 1. Make changes to kstyled or babel-plugin-kstyled
 2. Rebuild: `pnpm build`
@@ -182,7 +208,7 @@ The example app (`packages/example/`) is the primary way to test changes:
 
 ### Adding Test Cases
 
-When adding new features, please add examples to the demo app:
+When adding new features, add tests, and examples to the demo app:
 
 - Add new screens to `packages/example/app/`
 - Demonstrate the feature with clear UI
@@ -214,6 +240,8 @@ Use conventional commit format:
 - `pnpm dev` - Run example app
 - `pnpm typecheck` - Type check all packages
 - `pnpm lint` - Lint all packages
+- `pnpm test` - Test all packages
+- `pnpm check` - Everything CI runs
 - `pnpm clean` - Clean all build artifacts
 
 ### Package Level
@@ -225,7 +253,7 @@ cd packages/kstyled
 pnpm build       # Build this package
 pnpm typecheck   # Type check
 pnpm lint        # Lint
-pnpm test        # Run tests (if available)
+pnpm test        # Run tests
 ```
 
 ## Turborepo
@@ -322,9 +350,12 @@ Use this only when trusted publishing is unavailable. Run `pnpm check`, confirm
 `npm whoami`, and publish each package with the same tag and provenance:
 
 ```bash
-npm publish --workspace packages/kstyled --access public --tag beta --provenance
-npm publish --workspace packages/babel-plugin-kstyled --access public --tag beta --provenance
+cd packages/kstyled && npm publish --access public --tag beta --provenance
+cd ../babel-plugin-kstyled && npm publish --access public --tag beta --provenance
 ```
+
+The `prepublishOnly` guard rejects this outside the Publish workflow, and npm
+can only create provenance in CI, so prefer fixing trusted publishing.
 
 Create and push the matching tag only after both publishes succeed.
 
@@ -387,7 +418,7 @@ curl http://localhost:8081/status
 **If Metro crashed**: Restart with cache clear
 
 ```bash
-pnpm --filter example start -- --reset-cache
+pnpm --filter example start --clear
 ```
 
 ### Build Issues
@@ -443,14 +474,6 @@ After making changes to `kstyled` or `babel-plugin-kstyled`:
    ```
 
 4. **Reload the app**: Press `r` in Metro terminal or reload in simulator
-
-### VSCode Debug Configurations
-
-Useful launch configurations in `.vscode/launch.json`:
-
-- **Fix Metro WebSocket Issues** - Auto-fixes port forwarding and Metro connection
-- **Start Metro (Reset Cache)** - Starts Metro with clean cache
-- **View Android Logs** - Real-time Android logcat filtering
 
 ## Questions?
 

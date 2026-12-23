@@ -2,18 +2,28 @@
 import type { CompiledStyles } from './types';
 import type { StyleObject, StyleValue } from './types/styled-types';
 import {
-  normalizeStyleDeclaration,
-  normalizeStyleProperty,
-  parseCSS,
-} from './css-runtime-parser';
+  assignStyle,
+  normalizeDeclaration,
+  normalizeProperty,
+  normalizeStyles,
+} from './css-core';
+import { parseCSS, resolveMixin } from './css-runtime-parser';
+
+let didWarnAboutRuntimeFallback = false;
 
 /**
- * Global debug flag for fallback CSS runtime parser
- * This is only used when babel plugin is not working (fallback mode)
- * For normal usage, control via babel.config.js: ['babel-plugin-kstyled', { debug: true }]
+ * css`` runs before any component renders, so an interpolation that reads
+ * props or a theme has nothing to read. Keep the rest of the style.
  */
-const FALLBACK_DEBUG = false;
-let didWarnAboutRuntimeFallback = false;
+function warnAboutDynamicFailure(error: unknown): void {
+  if (typeof __DEV__ !== 'undefined' && __DEV__) {
+    console.warn(
+      '[kstyled] css`` skipped its dynamic styles because an interpolation failed. ' +
+        'css`` does not receive props or a theme; use styled, or read them before the template.',
+      error
+    );
+  }
+}
 
 /**
  * Metadata injected by Babel plugin for css`` helper
@@ -42,11 +52,14 @@ interface CssFactory {
   /** @internal Used by babel-plugin-kstyled for dynamic css`` values. */
   __normalizeStyleValue(property: string, value: any): any;
 
-  /** @internal Used by babel-plugin-kstyled for dynamic box shorthands. */
+  /** @internal Used by babel-plugin-kstyled for dynamic shorthands. */
   __normalizeStyleDeclaration(
     property: string,
     value: any
   ): Record<string, any>;
+
+  /** @internal Used by babel-plugin-kstyled for interpolated declarations. */
+  __mixin(value: any, props: any): Record<string, any>;
 
   /**
    * Fallback: Called when used as tagged template without Babel transform
@@ -76,7 +89,7 @@ interface CssFactory {
  *
  * The Babel plugin will extract static styles at build time:
  * - Static styles → StyleSheet.create()
- * - Dynamic styles → computed on each render (still more efficient than creating objects)
+ * - Dynamic styles → computed on each render, without parsing CSS
  */
 export const css: CssFactory = Object.assign(
   function cssRuntime(strings: TemplateStringsArray, ...interpolations: any[]) {
@@ -87,58 +100,25 @@ export const css: CssFactory = Object.assign(
       );
     }
 
-    let callerInfo = 'unknown';
-    if (FALLBACK_DEBUG) {
-      try {
-        const stack = new Error().stack || '';
-        const lines = stack.split('\n');
-        for (let i = 1; i < lines.length; i++) {
-          const line = lines[i];
-          if (!line.includes('css.tsx') && !line.includes('node_modules')) {
-            const match = line.match(/at\s+(\S+)\s+\(([^)]+)\)/);
-            if (match) {
-              const filename =
-                match[2].split('/').pop()?.split(':')[0] || 'unknown';
-              callerInfo = `${filename}:${match[1]}`;
-            } else {
-              const matchWithoutFunction = line.match(/at\s+(.+):(\d+):(\d+)/);
-              if (matchWithoutFunction) {
-                callerInfo =
-                  matchWithoutFunction[1].split('/').pop() || 'unknown';
-              }
-            }
-            break;
-          }
-        }
-      } catch {
-        // Stack inspection is debug-only and must never affect rendering.
-      }
+    const { staticStyles, dynamicGetter } = parseCSS(strings, interpolations);
+    if (!dynamicGetter) {
+      return staticStyles;
     }
 
     try {
-      const { staticStyles, dynamicGetter } = parseCSS(strings, interpolations);
-      const dynamicStyles = dynamicGetter?.({});
+      const dynamicStyles = normalizeStyles(dynamicGetter({}), {});
       const styleObject = { ...staticStyles };
-
-      if (dynamicStyles) {
-        for (const [key, value] of Object.entries(dynamicStyles)) {
-          Object.assign(styleObject, normalizeStyleDeclaration(key, value));
-        }
-      }
-
-      if (FALLBACK_DEBUG) {
-        console.log(`[kstyled-css-runtime] Parsed ${callerInfo}:`, styleObject);
-      }
-
+      assignStyle(styleObject, dynamicStyles);
       return styleObject;
     } catch (error) {
-      console.warn('[kstyled] Failed to parse css``:', error);
-      return {};
+      warnAboutDynamicFailure(error);
+      return staticStyles;
     }
   },
   {
-    __normalizeStyleDeclaration: normalizeStyleDeclaration,
-    __normalizeStyleValue: normalizeStyleProperty,
+    __normalizeStyleDeclaration: normalizeDeclaration,
+    __normalizeStyleValue: normalizeProperty,
+    __mixin: resolveMixin,
     __withStyles: function (metadata: CssMetadata): any {
       const { compiledStyles, styleKeys, getDynamicPatch } = metadata;
 
@@ -189,16 +169,7 @@ export const css: CssFactory = Object.assign(
             }
           }
         } catch (error) {
-          // getDynamicPatch({}) may fail when it contains theme-dependent
-          // functions (e.g., ({theme}) => theme.bg.basic) since {} has no theme.
-          // This is expected for css`` used inside styled components where
-          // theme is provided at render time, not at definition time.
-          if (typeof __DEV__ !== 'undefined' && __DEV__) {
-            console.warn(
-              '[kstyled] css.__withStyles getDynamicPatch({}) failed:',
-              error
-            );
-          }
+          warnAboutDynamicFailure(error);
         }
       }
 

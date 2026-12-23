@@ -8,14 +8,20 @@ module.exports = {
     '!src/**/*.d.ts',
     '!src/**/__tests__/**',
   ],
+  // Paths from the repository root: both packages have a src/index.ts.
+  coverageReporters: ['text', ['lcov', { projectRoot: '../..' }]],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   transform: {
     '^.+\\.tsx?$': [
       'ts-jest',
       {
+        // Suggests isolatedModules, which would skip type-checking the tests.
+        diagnostics: { ignoreCodes: [151002] },
         tsconfig: {
           jsx: 'react',
           esModuleInterop: true,
+          module: 'node16',
+          moduleResolution: 'node16',
         },
       },
     ],

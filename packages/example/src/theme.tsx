@@ -8,25 +8,31 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { defineTheme, ThemeProvider, type DefaultTheme } from 'kstyled';
 
-export interface ShowcaseTheme extends DefaultTheme {
-  colors: {
-    canvas: string;
-    surface: string;
-    surfaceMuted: string;
-    border: string;
-    borderStrong: string;
-    ink: string;
-    inkMuted: string;
-    accent: string;
-    accentPressed: string;
-    onAccent: string;
-    coral: string;
-    amber: string;
-    blue: string;
-    code: string;
-  };
-  isDark: boolean;
+type ShowcaseColors = {
+  canvas: string;
+  surface: string;
+  surfaceMuted: string;
+  border: string;
+  borderStrong: string;
+  ink: string;
+  inkMuted: string;
+  accent: string;
+  accentPressed: string;
+  onAccent: string;
+  coral: string;
+  amber: string;
+  blue: string;
+  code: string;
+};
+
+declare module 'kstyled' {
+  interface DefaultTheme {
+    colors: ShowcaseColors;
+    isDark: boolean;
+  }
 }
+
+export type ShowcaseTheme = DefaultTheme;
 
 export const lightTheme = defineTheme<ShowcaseTheme>({
   isDark: false,

@@ -22,7 +22,7 @@ build/
 # IDEs
 .vscode/
 !.vscode/settings.json
-!.vscode.styled-components.json
+!.vscode/styled-components.json
 !.vscode/extensions.json
 .idea/
 *.swp

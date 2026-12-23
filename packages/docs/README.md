@@ -1,4 +1,4 @@
-# K-Dev Demon Styles Documentation
+# kstyled documentation
 
 This directory contains the documentation website for kstyled.
 

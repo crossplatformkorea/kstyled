@@ -26,7 +26,8 @@ const SecondaryButton = styled(BaseButton)`
 
 ## Overriding styles
 
-Child components can override parent styles:
+Whatever the child declares wins over the parent, including a shorthand over the
+parent's longhand and a static value over the parent's dynamic one:
 
 ```tsx
 const Card = styled.View`
@@ -74,7 +75,7 @@ const EmailInput = styled(BaseInput).attrs({
 
 ## Style priority
 
-When combining styled components with inline styles, inline `style` prop and `css` prop have higher priority:
+When combining styled components with inline styles, the `style` prop has the highest priority:
 
 ```tsx
 const Button = styled.Pressable`
@@ -87,7 +88,7 @@ const Button = styled.Pressable`
   Red Button
 </Button>
 
-// css prop also has higher priority
+// So does a css style
 <Button style={css`background-color: #00ff00;`}>
   Green Button
 </Button>

@@ -1,12 +1,6 @@
 /* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-explicit-any */
 import type { ComponentType, ComponentProps } from 'react';
-import type {
-  ImageStyle,
-  RegisteredStyle,
-  TextStyle,
-  ViewStyle,
-  StyleProp,
-} from 'react-native';
+import type { ImageStyle, TextStyle, ViewStyle, StyleProp } from 'react-native';
 
 /**
  * Union of all React Native style types
@@ -20,6 +14,12 @@ export type RNStyle = ViewStyle | TextStyle | ImageStyle;
 export type StyleObject = ViewStyle & TextStyle & ImageStyle;
 
 /**
+ * A style known by its number, from React Native versions that had them.
+ * Declared here because React Native 0.88 no longer exports the type.
+ */
+type RegisteredStyle<T> = number & { __registeredStyleBrand: T };
+
+/**
  * Compiled style reference injected by Babel plugin
  * Values are native registered styles or React Native Web style objects.
  */
@@ -28,10 +28,9 @@ export type CompiledStyle = StyleObject | RegisteredStyle<StyleObject>;
 export type CompiledStyles = Record<string, CompiledStyle>;
 
 /**
- * Default theme structure
- * Users can extend this via module augmentation
+ * What a theme has when nothing narrows it.
  */
-export interface DefaultTheme {
+export interface BaseTheme {
   colors: Record<string, string>;
   space?: Record<string, number>;
   radii?: Record<string, number>;
@@ -39,6 +38,22 @@ export interface DefaultTheme {
   fonts?: Record<string, string>;
   [key: string]: unknown;
 }
+
+/**
+ * Theme type that styled components and `useTheme` see.
+ *
+ * Augment it to describe your own theme. The properties are inherited, so an
+ * augmentation can narrow them:
+ *
+ * ```ts
+ * declare module 'kstyled' {
+ *   interface DefaultTheme {
+ *     colors: { primary: string };
+ *   }
+ * }
+ * ```
+ */
+export interface DefaultTheme extends BaseTheme {}
 
 /**
  * Theme context value
@@ -87,11 +102,18 @@ export type StyledComponentProps<
   AsProp;
 
 /**
+ * What an interpolation gives: a value, or whole declarations as a string, a
+ * style object or a css`` style. Falsy values add nothing.
+ */
+export type InterpolationValue =
+  StyleProp<StyleObject> | string | number | boolean;
+
+/**
  * Interpolation function type
  */
 export type Interpolation<P = {}> = (
   props: P & { theme: DefaultTheme }
-) => StyleObject | string | number | undefined;
+) => InterpolationValue;
 
 /**
  * Template literal or interpolation array
@@ -117,7 +139,7 @@ export interface VariantsConfig<P = {}> {
  */
 export type AttrsFunction<P = {}> = (
   props: P & { theme: DefaultTheme }
-) => Partial<P>;
+) => Partial<P> & Record<string, unknown>;
 
 /**
  * Styled component with attrs and other methods
@@ -139,7 +161,7 @@ export type StyledComponent<
 export interface StyledFactory<C extends ComponentType<any>> {
   <P = {}>(
     strings: TemplateStringsArray,
-    ...interpolations: Array<Interpolation<P> | string | number>
+    ...interpolations: Array<Interpolation<P> | InterpolationValue>
   ): StyledComponent<C, P>;
 }
 
@@ -151,7 +173,7 @@ export interface StyledFunction {
     component: C
   ): (
     strings: TemplateStringsArray,
-    ...interpolations: Array<Interpolation<P> | string | number>
+    ...interpolations: Array<Interpolation<P> | InterpolationValue>
   ) => StyledComponent<C, P>;
 
   // Component shortcuts

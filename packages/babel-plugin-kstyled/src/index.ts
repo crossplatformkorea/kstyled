@@ -1,355 +1,548 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Babel Plugin for kstyled
- * Based on Linaria's build-time extraction pattern
+ * Babel plugin for kstyled
  *
- * Key improvements:
- * 1. Proper state management with TypeScript
- * 2. Cleaner AST manipulation
- * 3. Better error handling
- * 4. Simpler transformation strategy
+ * Turns `styled` and `css` templates into StyleSheet entries plus code for the
+ * interpolated values. What a declaration means is decided by css-core, which
+ * the runtime parser shares; this file only maps the result to an AST.
  */
 
 import type { PluginObj, NodePath, PluginPass } from '@babel/core';
 import * as t from '@babel/types';
+import template from '@babel/template';
 import { addNamed } from '@babel/helper-module-imports';
-import { parseCSS, parseCSSValue } from './css-parser';
+import {
+  Slot,
+  SlotText,
+  isShorthand,
+  joinTemplate,
+  parseTemplate,
+  type DynamicEntry,
+  type Style,
+} from '../../kstyled/src/css-core';
 import type { PluginOptions } from './types';
+
+type KStyledExport = 'styled' | 'css';
 
 interface PluginState extends PluginPass {
   opts: PluginOptions;
-  styledImportName: string | null;
-  cssImportName: string | null;
-  styleSheetImportName: string | null;
+  /** Local names that `import { styled, css }` bound, by local name. */
+  localNames: Map<string, KStyledExport>;
+  /** Local names of `import * as kstyled`. */
+  namespaces: Set<string>;
+  /** Imports this plugin added, by `source:name`. */
+  addedImports: Map<string, t.Identifier>;
+  /** `typeof value === "function" ? value(props) : value` helper. */
+  resolveHelper: t.Identifier | null;
+  /** The last statement this plugin put at the top of the file. */
+  lastInserted: NodePath | null;
   styleCounter: number;
 }
 
-/**
- * Build CSS string from template parts
- */
-function buildCSSString(
-  strings: string[],
-  expressions: t.Expression[]
-): { css: string; expressionMap: Map<string, t.Expression> } {
-  let css = '';
-  const expressionMap = new Map<string, t.Expression>();
-
-  for (let i = 0; i < strings.length; i++) {
-    css += strings[i];
-    if (i < expressions.length) {
-      const placeholder = `__EXPR_${i}__`;
-      css += placeholder;
-      expressionMap.set(placeholder, expressions[i]);
-    }
-  }
-
-  return { css, expressionMap };
+interface TemplateContext {
+  path: NodePath<t.TaggedTemplateExpression>;
+  state: PluginState;
+  expressions: t.Expression[];
+  /** What function interpolations are called with. */
+  props: t.Expression;
 }
 
-/**
- * Generate StyleSheet.create AST node
- */
-function generateStyleSheet(
-  styleId: string,
-  styles: Record<string, any>,
-  styleSheetName: string
-): t.VariableDeclaration {
-  const properties: t.ObjectProperty[] = [];
-
-  for (const [key, value] of Object.entries(styles)) {
-    properties.push(t.objectProperty(toPropertyKey(key), valueToNode(value)));
-  }
-
-  const styleObject = t.objectExpression(properties);
-  const createCall = t.callExpression(
-    t.memberExpression(t.identifier(styleSheetName), t.identifier('create')),
-    [t.objectExpression([t.objectProperty(t.identifier('base'), styleObject)])]
-  );
-  t.addComment(createCall, 'leading', '#__PURE__');
-
-  return t.variableDeclaration('const', [
-    t.variableDeclarator(t.identifier(styleId), createCall),
-  ]);
-}
+const buildResolveHelper = template.statement(
+  `const NAME = (value, props) =>
+    typeof value === 'function' ? value(props) : value;`
+);
 
 function toPropertyKey(key: string): t.Identifier | t.StringLiteral {
   return t.isValidIdentifier(key) ? t.identifier(key) : t.stringLiteral(key);
 }
 
-function valueToNode(value: unknown): t.Expression {
-  if (value === null) {
-    return t.nullLiteral();
-  }
-  if (typeof value === 'string') {
-    return t.stringLiteral(value);
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value)
-      ? t.numericLiteral(value)
-      : t.identifier(String(value));
-  }
-  if (typeof value === 'boolean') {
-    return t.booleanLiteral(value);
-  }
-  if (Array.isArray(value)) {
-    return t.arrayExpression(value.map((item) => valueToNode(item)));
-  }
-  if (typeof value === 'object') {
-    return t.objectExpression(
-      Object.entries(value).map(([key, nestedValue]) =>
-        t.objectProperty(toPropertyKey(key), valueToNode(nestedValue))
-      )
-    );
-  }
-
-  return t.identifier('undefined');
+function getProgram(path: NodePath): NodePath<t.Program> {
+  return path.scope.getProgramParent().path as NodePath<t.Program>;
 }
 
-function resolveInterpolation(
-  expression: t.Expression,
-  propsArgument: t.Expression
-): t.Expression {
+/** Insert a statement below the imports, after anything inserted before. */
+function insertAtTop(
+  path: NodePath,
+  state: PluginState,
+  node: t.VariableDeclaration
+): void {
+  if (state.lastInserted) {
+    [state.lastInserted] = state.lastInserted.insertAfter(node);
+    return;
+  }
+
+  // There is always one: the statement that holds the template.
+  const target = getProgram(path)
+    .get('body')
+    .find((statement) => !statement.isImportDeclaration());
+  [state.lastInserted] = target!.insertBefore(node);
+}
+
+function addImport(
+  path: NodePath,
+  state: PluginState,
+  name: string,
+  source: string
+): t.Identifier {
+  const key = `${source}:${name}`;
+  let identifier = state.addedImports.get(key);
+  if (!identifier) {
+    identifier = addNamed(getProgram(path), name, source) as t.Identifier;
+    state.addedImports.set(key, identifier);
+  }
+  return t.cloneNode(identifier);
+}
+
+/** Which kstyled export `node` refers to here, following aliases and scope. */
+function resolveExport(
+  node: t.Node,
+  path: NodePath,
+  state: PluginState
+): KStyledExport | null {
+  const isImported = (name: string): boolean => {
+    const binding = path.scope.getBinding(name);
+    // Another plugin may have rebuilt the imports without registering them.
+    return !binding || binding.kind === 'module';
+  };
+
+  if (t.isIdentifier(node)) {
+    const exported = state.localNames.get(node.name);
+    return exported && isImported(node.name) ? exported : null;
+  }
   if (
-    t.isArrowFunctionExpression(expression) ||
-    t.isFunctionExpression(expression)
+    t.isMemberExpression(node) &&
+    !node.computed &&
+    t.isIdentifier(node.object) &&
+    t.isIdentifier(node.property) &&
+    state.namespaces.has(node.object.name) &&
+    isImported(node.object.name) &&
+    (node.property.name === 'styled' || node.property.name === 'css')
   ) {
-    return t.callExpression(expression, [propsArgument]);
+    return node.property.name;
+  }
+  return null;
+}
+
+function unwrap(node: t.Expression): t.Expression {
+  let current = node;
+  while (
+    t.isTSAsExpression(current) ||
+    t.isTSSatisfiesExpression(current) ||
+    t.isTSNonNullExpression(current) ||
+    t.isTypeCastExpression(current) ||
+    t.isParenthesizedExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function isFunction(
+  node: t.Expression
+): node is t.ArrowFunctionExpression | t.FunctionExpression {
+  return t.isArrowFunctionExpression(node) || t.isFunctionExpression(node);
+}
+
+/** Expressions that can hold a function without looking like one. */
+function mayBeFunction(node: t.Expression): boolean {
+  return !(
+    t.isLiteral(node) ||
+    t.isBinaryExpression(node) ||
+    t.isUnaryExpression(node) ||
+    t.isUpdateExpression(node)
+  );
+}
+
+/** The value of one interpolation. */
+function buildInterpolation(
+  { path, state, expressions, props }: TemplateContext,
+  index: number,
+  insideText: boolean
+): t.Expression {
+  const expression = expressions[index];
+  const inner = unwrap(expression);
+
+  if (isFunction(inner)) {
+    return t.callExpression(t.cloneNode(inner, true), [t.cloneNode(props)]);
+  }
+
+  // `${getColor}`: a function kept in a variable. The runtime calls it when
+  // it is the whole value, but not once it is part of a string.
+  if (insideText && mayBeFunction(inner)) {
+    if (!state.resolveHelper) {
+      state.resolveHelper =
+        getProgram(path).scope.generateUidIdentifier('ksResolve');
+      insertAtTop(
+        path,
+        state,
+        buildResolveHelper({
+          NAME: t.cloneNode(state.resolveHelper),
+        }) as t.VariableDeclaration
+      );
+    }
+    return t.callExpression(t.cloneNode(state.resolveHelper), [
+      t.cloneNode(expression, true),
+      t.cloneNode(props),
+    ]);
   }
 
   return t.cloneNode(expression, true);
 }
 
-function generateInterpolatedExpression(
-  value: string,
-  expressionMap: Map<string, t.Expression>,
-  propsArgument: t.Expression
-): t.Expression | undefined {
-  const exactExpression = expressionMap.get(value);
-  if (exactExpression) {
-    return resolveInterpolation(exactExpression, propsArgument);
+/** Turn a css-core value into an expression. */
+function buildValue(value: unknown, context: TemplateContext): t.Expression {
+  if (value instanceof Slot) {
+    return buildInterpolation(context, value.index, false);
   }
+  if (value instanceof SlotText) {
+    const quasis: t.TemplateElement[] = [];
+    const expressions: t.Expression[] = [];
+    let text = '';
+    const pushQuasi = (tail: boolean) => {
+      const raw = text.replace(/\\|`|\$\{/g, '\\$&');
+      quasis.push(t.templateElement({ raw, cooked: text }, tail));
+      text = '';
+    };
 
-  const pattern = /__EXPR_\d+__/g;
-  const expressions: t.Expression[] = [];
-  const quasis: t.TemplateElement[] = [];
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(value)) !== null) {
-    const expression = expressionMap.get(match[0]);
-    if (!expression) {
-      return undefined;
+    for (const part of value.parts) {
+      if (typeof part === 'number') {
+        pushQuasi(false);
+        expressions.push(buildInterpolation(context, part, true));
+      } else {
+        text += part;
+      }
     }
-
-    quasis.push(
-      t.templateElement(
-        {
-          raw: value.slice(cursor, match.index),
-          cooked: value.slice(cursor, match.index),
-        },
-        false
+    pushQuasi(true);
+    return t.templateLiteral(quasis, expressions);
+  }
+  if (typeof value === 'string') {
+    return t.stringLiteral(value);
+  }
+  if (typeof value === 'number') {
+    return value < 0
+      ? t.unaryExpression('-', t.numericLiteral(-value))
+      : t.numericLiteral(value);
+  }
+  if (typeof value === 'boolean') {
+    return t.booleanLiteral(value);
+  }
+  if (Array.isArray(value)) {
+    return t.arrayExpression(value.map((item) => buildValue(item, context)));
+  }
+  if (value && typeof value === 'object') {
+    return t.objectExpression(
+      Object.entries(value).map(([key, nested]) =>
+        t.objectProperty(toPropertyKey(key), buildValue(nested, context))
       )
     );
-    expressions.push(resolveInterpolation(expression, propsArgument));
-    cursor = pattern.lastIndex;
   }
-
-  if (expressions.length === 0) {
-    return undefined;
-  }
-
-  quasis.push(
-    t.templateElement(
-      { raw: value.slice(cursor), cooked: value.slice(cursor) },
-      true
-    )
-  );
-  return t.templateLiteral(quasis, expressions);
+  return t.identifier('undefined');
 }
 
-function generateDynamicTransform(
-  value: string,
-  expressionMap: Map<string, t.Expression>,
-  propsArgument: t.Expression
-): t.ArrayExpression | undefined {
-  const transforms: t.Expression[] = [];
-  const transformPattern = /([a-zA-Z][\w]*)\(([^()]*)\)/g;
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-
-  const resolveArgument = (
-    rawValue: string,
-    stripUnit: boolean
-  ): t.Expression | undefined => {
-    const normalizedValue = stripUnit
-      ? rawValue.trim().replace(/(px|em|rem|pt)$/i, '')
-      : rawValue.trim();
-    return (
-      generateInterpolatedExpression(
-        normalizedValue,
-        expressionMap,
-        propsArgument
-      ) ?? valueToNode(parseCSSValue(normalizedValue))
+/**
+ * Object with the interpolated values.
+ * `css` is given for css`` templates, which normalize their values in place;
+ * styled components normalize the whole object at render time.
+ */
+function buildDynamicStyle(
+  entries: DynamicEntry[],
+  context: TemplateContext,
+  css?: t.Expression
+): t.ObjectExpression {
+  const callCss = (
+    target: t.Expression,
+    method: string,
+    args: t.Expression[]
+  ) =>
+    t.callExpression(
+      t.memberExpression(t.cloneNode(target), t.identifier(method)),
+      args
     );
-  };
 
-  while ((match = transformPattern.exec(value)) !== null) {
-    if (value.slice(cursor, match.index).trim()) {
-      return undefined;
-    }
-
-    const name = match[1];
-    const rawValue = match[2].trim();
-    if (name === 'translate') {
-      const parts = rawValue.split(/[,\s]+/).filter(Boolean);
-      if (parts.length < 1 || parts.length > 2) {
-        return undefined;
-      }
-      transforms.push(
-        t.objectExpression([
-          t.objectProperty(
-            t.identifier('translateX'),
-            resolveArgument(parts[0], true)!
-          ),
-        ])
-      );
-      if (parts[1]) {
-        transforms.push(
-          t.objectExpression([
-            t.objectProperty(
-              t.identifier('translateY'),
-              resolveArgument(parts[1], true)!
-            ),
+  return t.objectExpression(
+    entries.map(({ key, value }) => {
+      if (key === null) {
+        const target =
+          css ||
+          addImport(
+            context.path,
+            context.state,
+            'css',
+            context.state.opts.importName || 'kstyled'
+          );
+        return t.spreadElement(
+          callCss(target, '__mixin', [
+            buildValue(value, context),
+            t.cloneNode(context.props),
           ])
         );
       }
-    } else if (name === 'matrix') {
-      const parts = rawValue.split(/[,\s]+/).filter(Boolean);
-      if (parts.length !== 9 && parts.length !== 16) {
-        return undefined;
+
+      const expression = buildValue(value, context);
+      if (!css) {
+        return t.objectProperty(toPropertyKey(key), expression);
       }
-      transforms.push(
-        t.objectExpression([
-          t.objectProperty(
-            t.identifier('matrix'),
-            t.arrayExpression(
-              parts.map((part) => resolveArgument(part, false)!)
-            )
-          ),
-        ])
-      );
-    } else {
-      const isAngle =
-        name === 'rotate' ||
-        name === 'rotateX' ||
-        name === 'rotateY' ||
-        name === 'rotateZ' ||
-        name === 'skewX' ||
-        name === 'skewY';
-      const isNumeric =
-        name === 'perspective' ||
-        name === 'scale' ||
-        name === 'scaleX' ||
-        name === 'scaleY' ||
-        name === 'translateX' ||
-        name === 'translateY';
-
-      if (!isAngle && !isNumeric) {
-        return undefined;
-      }
-
-      const argument = resolveArgument(
-        rawValue,
-        !isAngle && (name === 'perspective' || name.startsWith('translate'))
-      );
-      if (!argument) {
-        return undefined;
-      }
-      transforms.push(
-        t.objectExpression([t.objectProperty(toPropertyKey(name), argument)])
-      );
-    }
-
-    cursor = transformPattern.lastIndex;
-  }
-
-  return value.slice(cursor).trim() || transforms.length === 0
-    ? undefined
-    : t.arrayExpression(transforms);
-}
-
-function resolveDynamicValue(
-  key: string,
-  value: string,
-  expressionMap: Map<string, t.Expression>,
-  propsArgument: t.Expression
-): t.Expression | undefined {
-  if (key === 'transform') {
-    return generateDynamicTransform(value, expressionMap, propsArgument);
-  }
-
-  return generateInterpolatedExpression(value, expressionMap, propsArgument);
-}
-
-function generateDynamicStyleObject(
-  expressionMap: Map<string, t.Expression>,
-  dynamicProps: Array<{ key: string; placeholder: string }>,
-  propsArgument: t.Expression,
-  normalizer?: t.Expression,
-  declarationNormalizer?: t.Expression
-): t.ObjectExpression | undefined {
-  const properties: Array<t.ObjectProperty | t.SpreadElement> = [];
-
-  for (const { key, placeholder } of dynamicProps) {
-    const expression = resolveDynamicValue(
-      key,
-      placeholder,
-      expressionMap,
-      propsArgument
-    );
-    if (expression) {
-      if (declarationNormalizer && (key === 'padding' || key === 'margin')) {
-        properties.push(
-          t.spreadElement(
-            t.callExpression(t.cloneNode(declarationNormalizer), [
+      return isShorthand(key)
+        ? t.spreadElement(
+            callCss(css, '__normalizeStyleDeclaration', [
               t.stringLiteral(key),
               expression,
             ])
           )
-        );
-        continue;
-      }
-
-      const normalizedExpression = normalizer
-        ? t.callExpression(t.cloneNode(normalizer), [
-            t.stringLiteral(key),
-            expression,
-          ])
-        : expression;
-      properties.push(
-        t.objectProperty(toPropertyKey(key), normalizedExpression)
-      );
-    }
-  }
-
-  return properties.length > 0 ? t.objectExpression(properties) : undefined;
+        : t.objectProperty(
+            toPropertyKey(key),
+            callCss(css, '__normalizeStyleValue', [
+              t.stringLiteral(key),
+              expression,
+            ])
+          );
+    })
+  );
 }
 
 /**
- * Generate dynamic patch function
+ * Name for the props parameter of the generated function. It must not capture
+ * a variable of the same name that an interpolation reads from outside.
  */
-function generateDynamicPatch(
-  expressionMap: Map<string, t.Expression>,
-  dynamicProps: Array<{ key: string; placeholder: string }>
-): t.ArrowFunctionExpression | undefined {
-  const styleObject = generateDynamicStyleObject(
-    expressionMap,
-    dynamicProps,
-    t.identifier('p')
-  );
-  if (!styleObject) return undefined;
+function getPropsName(path: NodePath<t.TaggedTemplateExpression>): string {
+  let captured = false;
+  const outer = path.scope.getBinding('p');
 
-  return t.arrowFunctionExpression([t.identifier('p')], styleObject);
+  path.get('quasi').traverse({
+    Identifier(identifier) {
+      if (
+        identifier.node.name === 'p' &&
+        identifier.isReferencedIdentifier() &&
+        identifier.scope.getBinding('p') === outer
+      ) {
+        captured = true;
+        identifier.stop();
+      }
+    },
+  });
+
+  return captured ? path.scope.generateUid('props') : 'p';
+}
+
+/** Hoist the static declarations to a StyleSheet and return its name. */
+function hoistStaticStyle(
+  context: TemplateContext,
+  style: Style
+): t.Identifier | null {
+  const { path, state } = context;
+  if (Object.keys(style).length === 0) {
+    return null;
+  }
+
+  const styleSheet = addImport(path, state, 'StyleSheet', 'react-native');
+  const { scope } = getProgram(path);
+  let name: string;
+  do {
+    name = `__ks${state.styleCounter++}`;
+  } while (scope.hasBinding(name) || scope.hasGlobal(name));
+
+  const createCall = t.callExpression(
+    t.memberExpression(styleSheet, t.identifier('create')),
+    [
+      t.objectExpression([
+        t.objectProperty(t.identifier('base'), buildValue(style, context)),
+      ]),
+    ]
+  );
+  t.addComment(createCall, 'leading', '#__PURE__');
+
+  const declaration = t.variableDeclaration('const', [
+    t.variableDeclarator(t.identifier(name), createCall),
+  ]);
+  // Point at the template, so a style in a stack trace leads back to it.
+  declaration.loc = createCall.loc = path.node.loc;
+  insertAtTop(path, state, declaration);
+
+  return t.identifier(name);
+}
+
+function parseQuasi(
+  path: NodePath<t.TaggedTemplateExpression>,
+  state: PluginState
+) {
+  const { quasis } = path.node.quasi;
+  const parsed = parseTemplate(
+    joinTemplate(quasis.map(({ value }) => value.cooked ?? value.raw))
+  );
+
+  for (const warning of parsed.warnings) {
+    const { line, column } = path.node.loc?.start || {};
+    console.warn(
+      `[babel-plugin-kstyled] ${state.filename || 'unknown file'}${line ? `:${line}:${(column || 0) + 1}` : ''}: ${warning}.`
+    );
+  }
+
+  return parsed;
+}
+
+function compileCss(
+  path: NodePath<t.TaggedTemplateExpression>,
+  state: PluginState
+): void {
+  const parsed = parseQuasi(path, state);
+  const context: TemplateContext = {
+    path,
+    state,
+    expressions: path.node.quasi.expressions as t.Expression[],
+    props: t.objectExpression([]),
+  };
+  const css = path.node.tag;
+  const readsProps = context.expressions.some((expression) =>
+    isFunction(unwrap(expression))
+  );
+  const dynamicStyle =
+    parsed.dynamic.length > 0
+      ? buildDynamicStyle(parsed.dynamic, context, css)
+      : null;
+  const styleId = hoistStaticStyle(context, parsed.static);
+
+  let compiled: t.Expression;
+  if (dynamicStyle && readsProps) {
+    // css`` has no props to give, so reading a theme here throws. The runtime
+    // catches that and keeps the static part.
+    compiled = t.callExpression(
+      t.memberExpression(t.cloneNode(css), t.identifier('__withStyles')),
+      [
+        t.objectExpression([
+          ...styleReference(styleId),
+          t.objectProperty(
+            t.identifier('getDynamicPatch'),
+            t.arrowFunctionExpression([], dynamicStyle)
+          ),
+        ]),
+      ]
+    );
+  } else {
+    const base = styleId && t.memberExpression(styleId, t.identifier('base'));
+    compiled =
+      base && dynamicStyle
+        ? t.arrayExpression([base, dynamicStyle])
+        : base || dynamicStyle || t.objectExpression([]);
+  }
+
+  compiled.loc = path.node.loc;
+  path.replaceWith(compiled);
+}
+
+function styleReference(styleId: t.Identifier | null): t.ObjectProperty[] {
+  return styleId
+    ? [
+        t.objectProperty(t.identifier('compiledStyles'), styleId),
+        t.objectProperty(
+          t.identifier('styleKeys'),
+          t.arrayExpression([t.stringLiteral('base')])
+        ),
+      ]
+    : [];
+}
+
+/**
+ * Rewrite the tag of a styled template to a factory expression, or return null
+ * when the template is not one of ours:
+ *
+ *   styled(X)            -> styled(X)
+ *   styled.View          -> styled(_View)
+ *   <either>.attrs(...)  -> <factory>.attrs(...), any number of times
+ */
+function buildFactory(
+  tag: t.Node,
+  path: NodePath<t.TaggedTemplateExpression>,
+  state: PluginState
+): t.Expression | null {
+  if (t.isCallExpression(tag)) {
+    if (resolveExport(tag.callee, path, state) === 'styled') {
+      return tag;
+    }
+
+    if (
+      t.isMemberExpression(tag.callee) &&
+      t.isIdentifier(tag.callee.property, { name: 'attrs' })
+    ) {
+      const factory = buildFactory(tag.callee.object, path, state);
+      return (
+        factory &&
+        t.callExpression(
+          t.memberExpression(factory, t.identifier('attrs')),
+          tag.arguments
+        )
+      );
+    }
+    return null;
+  }
+
+  if (
+    t.isMemberExpression(tag) &&
+    !tag.computed &&
+    t.isIdentifier(tag.property)
+  ) {
+    if (resolveExport(tag.object, path, state) === 'styled') {
+      return t.callExpression(t.cloneNode(tag.object), [
+        addImport(path, state, tag.property.name, 'react-native'),
+      ]);
+    }
+    if (
+      tag.property.name === 'attrs' &&
+      buildFactory(tag.object, path, state)
+    ) {
+      throw new Error('.attrs must be called before the template');
+    }
+  }
+
+  return null;
+}
+
+function compileStyled(
+  path: NodePath<t.TaggedTemplateExpression>,
+  state: PluginState
+): boolean {
+  const factory = buildFactory(path.node.tag, path, state);
+  if (!factory) {
+    return false;
+  }
+
+  const parsed = parseQuasi(path, state);
+  const propsName = getPropsName(path);
+  const context: TemplateContext = {
+    path,
+    state,
+    expressions: path.node.quasi.expressions as t.Expression[],
+    props: t.identifier(propsName),
+  };
+
+  const metadata: t.ObjectProperty[] = [];
+  if (parsed.dynamic.length > 0) {
+    metadata.push(
+      t.objectProperty(
+        t.identifier('getDynamicPatch'),
+        t.arrowFunctionExpression(
+          [t.identifier(propsName)],
+          buildDynamicStyle(parsed.dynamic, context)
+        )
+      )
+    );
+  }
+  metadata.unshift(...styleReference(hoistStaticStyle(context, parsed.static)));
+  if (state.opts.debug) {
+    metadata.push(
+      t.objectProperty(t.identifier('debug'), t.booleanLiteral(true))
+    );
+  }
+
+  // Keep the styled component contract intact. The runtime has a dedicated
+  // static fast path while preserving attrs, as, refs, transient prop
+  // filtering, and style extension metadata.
+  const compiled = t.callExpression(
+    t.memberExpression(factory, t.identifier('__withStyles')),
+    [t.objectExpression(metadata)]
+  );
+  t.addComment(compiled, 'leading', '#__PURE__');
+  compiled.loc = path.node.loc;
+  path.replaceWith(compiled);
+  return true;
 }
 
 function reportTransformError(
@@ -375,547 +568,59 @@ export default function babelPluginKStyled(): PluginObj<PluginState> {
     visitor: {
       Program: {
         enter(_path, state) {
-          state.styledImportName = null;
-          state.cssImportName = null;
-          state.styleSheetImportName = null;
+          state.localNames = new Map();
+          state.namespaces = new Set();
+          state.addedImports = new Map();
+          state.resolveHelper = null;
+          state.lastInserted = null;
           state.styleCounter = 0;
         },
       },
 
       ImportDeclaration(path, state) {
-        const source = path.node.source.value;
-        const opts = (state.opts as PluginOptions) || {};
-        const importName = opts.importName || 'kstyled';
+        if (path.node.source.value !== (state.opts.importName || 'kstyled')) {
+          return;
+        }
 
-        if (source === importName) {
-          if (opts.debug) {
-            console.log(
-              '[babel-plugin-kstyled] Found import from:',
-              importName
-            );
-          }
-          for (const spec of path.node.specifiers) {
-            if (t.isImportSpecifier(spec) && t.isIdentifier(spec.imported)) {
-              if (spec.imported.name === 'styled') {
-                state.styledImportName = spec.local.name;
-                if (opts.debug) {
-                  console.log(
-                    '[babel-plugin-kstyled] Found styled import as:',
-                    spec.local.name
-                  );
-                }
-              } else if (spec.imported.name === 'css') {
-                state.cssImportName = spec.local.name;
-                if (opts.debug) {
-                  console.log(
-                    '[babel-plugin-kstyled] Found css import as:',
-                    spec.local.name
-                  );
-                }
-              }
+        for (const specifier of path.node.specifiers) {
+          if (t.isImportNamespaceSpecifier(specifier)) {
+            state.namespaces.add(specifier.local.name);
+          } else if (t.isImportSpecifier(specifier)) {
+            const { imported } = specifier;
+            const name = t.isIdentifier(imported)
+              ? imported.name
+              : imported.value;
+            if (name === 'styled' || name === 'css') {
+              state.localNames.set(specifier.local.name, name);
             }
           }
         }
       },
 
       TaggedTemplateExpression(path, state) {
-        const opts = (state.opts as PluginOptions) || {};
-
-        if (opts.debug) {
-          console.log('[babel-plugin-kstyled] TaggedTemplateExpression found');
-          console.log(
-            '[babel-plugin-kstyled] styledImportName:',
-            state.styledImportName
-          );
-          console.log(
-            '[babel-plugin-kstyled] cssImportName:',
-            state.cssImportName
-          );
-        }
-
-        // Check if this is a css`` pattern
-        if (
-          t.isIdentifier(path.node.tag) &&
-          path.node.tag.name === state.cssImportName
-        ) {
-          if (opts.debug) {
-            console.log('[babel-plugin-kstyled] Matched css`` pattern');
-          }
-
-          try {
-            // Extract CSS from template
-            const quasi = path.node.quasi;
-            const strings = quasi.quasis.map(
-              (q) => q.value.cooked || q.value.raw
-            );
-            const expressions = quasi.expressions as t.Expression[];
-
-            const { css, expressionMap } = buildCSSString(strings, expressions);
-
-            // Parse CSS
-            const parsed = parseCSS(css);
-
-            // Generate unique style ID
-            const styleId = `__ks${state.styleCounter++}`;
-
-            // Collect dynamic properties
-            const dynamicProps: Array<{ key: string; placeholder: string }> =
-              [];
-
-            for (const [key, value] of Object.entries(parsed.static)) {
-              if (typeof value === 'string' && value.includes('__EXPR_')) {
-                dynamicProps.push({ key, placeholder: value });
-                delete parsed.static[key];
-              }
-            }
-
-            for (const dynamicStyle of parsed.dynamic) {
-              for (const [key, value] of Object.entries(
-                dynamicStyle.properties
-              )) {
-                if (typeof value === 'string' && value.includes('__EXPR_')) {
-                  dynamicProps.push({ key, placeholder: value });
-                }
-              }
-            }
-
-            // Generate AST nodes
-            let styleSheetNode: t.VariableDeclaration | undefined;
-            if (Object.keys(parsed.static).length > 0) {
-              if (!state.styleSheetImportName) {
-                const program = path.findParent((p) =>
-                  p.isProgram()
-                ) as NodePath<t.Program>;
-                const importedName = addNamed(
-                  program,
-                  'StyleSheet',
-                  'react-native'
-                );
-                state.styleSheetImportName = importedName.name;
-              }
-              styleSheetNode = generateStyleSheet(
-                styleId,
-                parsed.static,
-                state.styleSheetImportName!
-              );
-            }
-
-            const dynamicStyle = generateDynamicStyleObject(
-              expressionMap,
-              dynamicProps,
-              t.objectExpression([]),
-              t.memberExpression(
-                t.identifier(state.cssImportName!),
-                t.identifier('__normalizeStyleValue')
-              ),
-              t.memberExpression(
-                t.identifier(state.cssImportName!),
-                t.identifier('__normalizeStyleDeclaration')
-              )
-            );
-
-            // Insert StyleSheet at top of file if we have one
-            if (styleSheetNode) {
-              const program = path.findParent((p) =>
-                p.isProgram()
-              ) as NodePath<t.Program>;
-
-              if (program) {
-                const lastImportIndex = program.node.body.findIndex(
-                  (node) => !t.isImportDeclaration(node)
-                );
-                const insertIndex =
-                  lastImportIndex === -1 ? 0 : lastImportIndex;
-                program.node.body.splice(insertIndex, 0, styleSheetNode);
-              }
-            }
-
-            const styleExpressions: t.Expression[] = [];
-            if (styleSheetNode) {
-              styleExpressions.push(
-                t.memberExpression(t.identifier(styleId), t.identifier('base'))
-              );
-            }
-            if (dynamicStyle) {
-              styleExpressions.push(dynamicStyle);
-            }
-
-            const compiledStyle =
-              styleExpressions.length === 0
-                ? t.objectExpression([])
-                : styleExpressions.length === 1
-                  ? styleExpressions[0]
-                  : t.arrayExpression(styleExpressions);
-
-            path.replaceWith(compiledStyle);
-
-            if (opts.debug) {
-              console.log('[babel-plugin-kstyled] Transformed css``:');
-              console.log('  Static:', parsed.static);
-              console.log('  Dynamic props:', dynamicProps.length);
-            }
-          } catch (error) {
-            reportTransformError(path, state, 'css`` template', error);
-          }
-
-          return;
-        }
-
-        let styledCall: t.CallExpression | null = null;
-        let attrsMetadata: t.Expression | null = null;
-
-        // Check if this is styled(Component)`...`, styled.View`...`, or styled(Component).attrs(...)`...`
-        if (t.isCallExpression(path.node.tag)) {
-          // Case 1: styled(Component)`...`
-          if (
-            t.isIdentifier(path.node.tag.callee) &&
-            path.node.tag.callee.name === state.styledImportName
-          ) {
-            const componentArg = path.node.tag.arguments[0];
-
-            // Special handling for styled(Animated.View) pattern
-            if (
-              t.isMemberExpression(componentArg) &&
-              t.isIdentifier(componentArg.object) &&
-              componentArg.object.name === 'Animated' &&
-              t.isIdentifier(componentArg.property)
-            ) {
-              const componentName = componentArg.property.name;
-              if (opts.debug) {
-                console.log(
-                  `[babel-plugin-kstyled] Detected styled(Animated.${componentName}), transforming...`
-                );
-              }
-
-              // Transform styled(Animated.View) to:
-              // styled(Animated.createAnimatedComponent(View))
-              const program = path.findParent((p) =>
-                p.isProgram()
-              ) as NodePath<t.Program>;
-              const importedComponent = addNamed(
-                program,
-                componentName,
-                'react-native'
-              );
-
-              // Create: Animated.createAnimatedComponent(View)
-              const createAnimatedCall = t.callExpression(
-                t.memberExpression(
-                  t.identifier(componentArg.object.name), // 'Animated'
-                  t.identifier('createAnimatedComponent')
-                ),
-                [importedComponent]
-              );
-
-              // Replace the component argument
-              path.node.tag.arguments[0] = createAnimatedCall;
-
-              if (opts.debug) {
-                console.log(
-                  `[babel-plugin-kstyled] Transformed to: styled(Animated.createAnimatedComponent(${componentName}))\`...\``
-                );
-              }
-            }
-
-            styledCall = path.node.tag;
-            if (opts.debug) {
-              let componentName = 'unknown';
-              if (t.isIdentifier(componentArg)) {
-                componentName = componentArg.name;
-              } else if (t.isMemberExpression(componentArg)) {
-                componentName = 'MemberExpression (transformed)';
-              } else if (t.isCallExpression(componentArg)) {
-                componentName = 'CallExpression (Animated component)';
-              }
-              console.log(
-                `[babel-plugin-kstyled] Matched Case 1: styled(${componentName})\`...\``
-              );
-            }
-          }
-          // Case 2: styled(Component).attrs(...)`...`
-          else if (
-            t.isMemberExpression(path.node.tag.callee) &&
-            t.isIdentifier(path.node.tag.callee.property) &&
-            path.node.tag.callee.property.name === 'attrs' &&
-            t.isCallExpression(path.node.tag.callee.object) &&
-            t.isIdentifier(path.node.tag.callee.object.callee) &&
-            path.node.tag.callee.object.callee.name === state.styledImportName
-          ) {
-            styledCall = path.node.tag.callee.object;
-            attrsMetadata = path.node.tag.arguments[0] as t.Expression;
-            if (opts.debug) {
-              console.log(
-                '[babel-plugin-kstyled] Matched Case 2: styled(Component).attrs(...)`...`'
-              );
-            }
-          }
-          // Case 3: styled.View.attrs(...)`...`
-          else if (
-            t.isMemberExpression(path.node.tag.callee) &&
-            t.isIdentifier(path.node.tag.callee.property) &&
-            path.node.tag.callee.property.name === 'attrs' &&
-            t.isMemberExpression(path.node.tag.callee.object) &&
-            t.isIdentifier(path.node.tag.callee.object.object) &&
-            path.node.tag.callee.object.object.name ===
-              state.styledImportName &&
-            t.isIdentifier(path.node.tag.callee.object.property)
-          ) {
-            const componentName = path.node.tag.callee.object.property.name;
-            const program = path.findParent((p) =>
-              p.isProgram()
-            ) as NodePath<t.Program>;
-            const importedComponent = addNamed(
-              program,
-              componentName,
-              'react-native'
-            );
-            styledCall = t.callExpression(
-              t.identifier(state.styledImportName!),
-              [importedComponent]
-            );
-            attrsMetadata = path.node.tag.arguments[0] as t.Expression;
-            if (opts.debug) {
-              console.log(
-                `[babel-plugin-kstyled] Matched Case 3: styled.${componentName}.attrs(...)\`...\``
-              );
-            }
-          }
-        }
-        // Case 4: styled.View`...` or styled.Text`...`
-        else if (
-          t.isMemberExpression(path.node.tag) &&
-          t.isIdentifier(path.node.tag.object) &&
-          path.node.tag.object.name === state.styledImportName &&
-          t.isIdentifier(path.node.tag.property)
-        ) {
-          // Import the React Native component
-          const componentName = path.node.tag.property.name;
-          const program = path.findParent((p) =>
-            p.isProgram()
-          ) as NodePath<t.Program>;
-          const importedComponent = addNamed(
-            program,
-            componentName,
-            'react-native'
-          );
-
-          // Create a CallExpression: styled(ImportedComponent)
-          styledCall = t.callExpression(t.identifier(state.styledImportName!), [
-            importedComponent,
-          ]);
-          if (opts.debug) {
-            console.log(
-              `[babel-plugin-kstyled] Matched Case 3: styled.${componentName}\`...\``
-            );
-          }
-        }
-        // Case 5: styled.View.attrs`...` (missing attrs invocation)
-        else if (
-          t.isMemberExpression(path.node.tag) &&
-          t.isIdentifier(path.node.tag.property) &&
-          path.node.tag.property.name === 'attrs' &&
-          t.isMemberExpression(path.node.tag.object) &&
-          t.isIdentifier(path.node.tag.object.object) &&
-          path.node.tag.object.object.name === state.styledImportName
-        ) {
-          if (opts.debug) {
-            console.log(
-              '[babel-plugin-kstyled] Invalid pattern: styled.View.attrs (missing attrs invocation)'
-            );
-          }
-        }
-
-        if (!styledCall) {
-          if (opts.debug) {
-            console.log('[babel-plugin-kstyled] No match, skipping');
-          }
-          return;
-        }
+        const isCss = resolveExport(path.node.tag, path, state) === 'css';
+        const original = state.opts.debug ? path.getSource() : '';
 
         try {
-          // Extract CSS from template
-          const quasi = path.node.quasi;
-          const strings = quasi.quasis.map(
-            (q) => q.value.cooked || q.value.raw
-          );
-          const expressions = quasi.expressions as t.Expression[];
-
-          const { css, expressionMap } = buildCSSString(strings, expressions);
-
-          if (opts.debug) {
-            console.log('[babel-plugin-kstyled] Built CSS string:', css);
-            console.log(
-              '[babel-plugin-kstyled] Expression map size:',
-              expressionMap.size
-            );
-          }
-
-          // Parse CSS
-          const parsed = parseCSS(css);
-
-          if (opts.debug) {
-            console.log(
-              '[babel-plugin-kstyled] Parsed static styles:',
-              Object.keys(parsed.static)
-            );
-            for (const [key, value] of Object.entries(parsed.static)) {
-              console.log(
-                `[babel-plugin-kstyled]   ${key}: ${JSON.stringify(value)}`
-              );
-            }
-          }
-
-          // Generate unique style ID
-          const styleId = `__ks${state.styleCounter++}`;
-
-          // Collect dynamic properties
-          const dynamicProps: Array<{ key: string; placeholder: string }> = [];
-
-          if (opts.debug) {
-            console.log(
-              '[babel-plugin-kstyled] Checking for dynamic props in parsed.static:'
-            );
-            for (const [key, value] of Object.entries(parsed.static)) {
-              console.log(
-                `[babel-plugin-kstyled]   ${key}: ${JSON.stringify(value)} (type: ${typeof value})`
-              );
-            }
-            console.log(
-              '[babel-plugin-kstyled] parsed.dynamic:',
-              parsed.dynamic
-            );
-          }
-
-          // First, collect from parsed.static (edge case where __EXPR_ ends up in static)
-          for (const [key, value] of Object.entries(parsed.static)) {
-            if (typeof value === 'string' && value.includes('__EXPR_')) {
-              if (opts.debug) {
-                console.log(
-                  `[babel-plugin-kstyled]   → Moving ${key} from static to dynamicProps`
-                );
-              }
-              dynamicProps.push({ key, placeholder: value });
-              delete parsed.static[key];
-            }
-          }
-
-          // Then, collect from parsed.dynamic (main source of dynamic values)
-          for (const dynamicStyle of parsed.dynamic) {
-            for (const [key, value] of Object.entries(
-              dynamicStyle.properties
-            )) {
-              if (typeof value === 'string' && value.includes('__EXPR_')) {
-                if (opts.debug) {
-                  console.log(
-                    `[babel-plugin-kstyled]   → Adding ${key} from dynamic to dynamicProps`
-                  );
-                }
-                dynamicProps.push({ key, placeholder: value });
-              }
-            }
-          }
-
-          if (opts.debug) {
-            console.log(
-              '[babel-plugin-kstyled] Final dynamicProps:',
-              dynamicProps
-            );
-          }
-
-          // Generate AST nodes
-          let styleSheetNode: t.VariableDeclaration | undefined;
-          if (Object.keys(parsed.static).length > 0) {
-            if (!state.styleSheetImportName) {
-              const program = path.findParent((p) =>
-                p.isProgram()
-              ) as NodePath<t.Program>;
-              const importedName = addNamed(
-                program,
-                'StyleSheet',
-                'react-native'
-              );
-              state.styleSheetImportName = importedName.name;
-            }
-            styleSheetNode = generateStyleSheet(
-              styleId,
-              parsed.static,
-              state.styleSheetImportName!
-            );
-          }
-
-          const dynamicPatch = generateDynamicPatch(
-            expressionMap,
-            dynamicProps
-          );
-
-          // Build metadata object
-          const metadataProps: t.ObjectProperty[] = [];
-
-          if (styleSheetNode) {
-            metadataProps.push(
-              t.objectProperty(
-                t.identifier('compiledStyles'),
-                t.identifier(styleId)
-              ),
-              t.objectProperty(
-                t.identifier('styleKeys'),
-                t.arrayExpression([t.stringLiteral('base')])
-              )
-            );
-          }
-
-          if (dynamicPatch) {
-            metadataProps.push(
-              t.objectProperty(t.identifier('getDynamicPatch'), dynamicPatch)
-            );
-          }
-
-          if (attrsMetadata) {
-            metadataProps.push(
-              t.objectProperty(t.identifier('attrs'), attrsMetadata)
-            );
-          }
-
-          // Add debug flag if enabled
-          if (state.opts.debug) {
-            metadataProps.push(
-              t.objectProperty(t.identifier('debug'), t.booleanLiteral(true))
-            );
-          }
-
-          // Insert StyleSheet at top of file if we have one
-          if (styleSheetNode) {
-            const program = path.findParent((p) =>
-              p.isProgram()
-            ) as NodePath<t.Program>;
-
-            if (program) {
-              const lastImportIndex = program.node.body.findIndex(
-                (node) => !t.isImportDeclaration(node)
-              );
-              const insertIndex = lastImportIndex === -1 ? 0 : lastImportIndex;
-              program.node.body.splice(insertIndex, 0, styleSheetNode);
-            }
-          }
-
-          // Keep the styled component contract intact. The runtime has a
-          // dedicated static fast path while preserving attrs, as, refs,
-          // transient prop filtering, and style extension metadata.
-          const withStylesCall = t.callExpression(
-            t.memberExpression(styledCall, t.identifier('__withStyles')),
-            [t.objectExpression(metadataProps)]
-          );
-          t.addComment(withStylesCall, 'leading', '#__PURE__');
-
-          path.replaceWith(withStylesCall);
-
-          if (opts.debug) {
-            console.log('[babel-plugin-kstyled] Transformed:');
-            console.log('  Static:', parsed.static);
-            console.log('  Dynamic props:', dynamicProps.length);
+          if (isCss) {
+            compileCss(path, state);
+          } else if (!compileStyled(path, state)) {
+            return;
           }
         } catch (error) {
-          reportTransformError(path, state, 'styled template', error);
+          reportTransformError(
+            path,
+            state,
+            isCss ? 'css`` template' : 'styled template',
+            error
+          );
+          return;
+        }
+
+        if (state.opts.debug) {
+          console.log(
+            `[babel-plugin-kstyled] ${original}\n→ ${path.toString()}`
+          );
         }
       },
     },

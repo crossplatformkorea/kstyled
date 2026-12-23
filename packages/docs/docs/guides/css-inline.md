@@ -287,7 +287,9 @@ The `css` helper is **optimized at build-time by Babel**, similar to `styled` co
 `} />
 
 // Is transformed to:
-<View style={styles.s0} /> // ✅ StyleSheet.create() at build time
+const __ks0 = StyleSheet.create({ base: { padding: 16, borderRadius: 8 } });
+
+<View style={__ks0.base} />
 ```
 
 ### Dynamic values are computed per render
@@ -300,49 +302,28 @@ The `css` helper is **optimized at build-time by Babel**, similar to `styled` co
 `} />
 
 // Is transformed to:
-<Text style={[styles.s0, { color: isActive ? 'red' : 'blue' }]} />
-// ✅ Static part cached, only color changes
+<Text style={[__ks0.base, { color: isActive ? 'red' : 'blue' }]} />
+// The interpolated value also passes through a small normalizer,
+// which turns values such as '16px' into numbers.
 ```
 
-### Optimization for arrays
+### No CSS parsing, but no memoization either
+
+A `css` template with interpolations builds a new style array on every render,
+like an inline style does. No CSS is parsed. When a memoized child needs a
+stable style, wrap the template in `useMemo`:
 
 ```tsx
-// Multiple css calls in arrays are flattened:
-<View style={[
-  css`padding: 16px`,
-  css`margin: 8px`,
-  { backgroundColor }
-]} />
-
-// Becomes:
-<View style={[styles.s0, styles.s1, { backgroundColor }]} />
-// ✅ No nested arrays
+const style = useMemo(
+  () => css`
+    background-color: ${color};
+    padding: ${size}px;
+  `,
+  [color, size]
+);
 ```
 
-### Automatic memoization
-
-kstyled **automatically memoizes dynamic values** - you don't need `useMemo`:
-
-```tsx
-function MyComponent({ color, size }) {
-  // ✅ Automatically memoized!
-  // Same color + size = same style object (no re-render)
-  return (
-    <View
-      style={css`
-        background-color: ${color};
-        padding: ${size}px;
-      `}
-    />
-  );
-}
-```
-
-**How it works:**
-
-- Dynamic values are hashed and cached internally
-- If values don't change, the same style object is returned
-- No manual `useMemo` needed - it's automatic!
+A template without interpolations always gives the same reference.
 
 **Best for:**
 
@@ -353,7 +334,7 @@ function MyComponent({ color, size }) {
 **Use `styled` instead when:**
 
 - Creating reusable component libraries
-- Styles are completely static
+- Styles read props or the theme
 - You need TypeScript prop type inference
 
 ## When to use CSS inline vs styled

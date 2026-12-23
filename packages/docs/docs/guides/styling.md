@@ -146,6 +146,31 @@ const Body = styled.Text`
 `;
 ```
 
+## Shorthands
+
+These are expanded to the properties React Native has:
+
+| Shorthand | Example |
+| --- | --- |
+| `padding`, `margin`, `inset`, `border-width`, `border-color`, `border-radius` | `4px 8px` |
+| `padding-vertical`, `padding-horizontal`, `margin-vertical`, `margin-horizontal`, `*-block`, `*-inline`, `gap` | `4px 8px` |
+| `border`, `border-top`, `border-right`, `border-bottom`, `border-left`, `outline` | `1px solid #ccc` |
+| `flex`, `flex-flow` | `1 1 auto`, `row wrap` |
+| `font` | `italic 600 16px/24px Inter` |
+| `text-decoration`, `text-shadow` | `underline dotted red`, `0 1px 2px #000` |
+| `background` | a single color |
+| `transform` | `translate(10px, 50%) rotate(45deg)` |
+
+As in CSS, the later declaration wins, also between a shorthand and its
+longhand: `padding-top: 4px; padding: 8px;` gives `8` on every side.
+
+## Not supported
+
+React Native styles have no selectors, so nested blocks such as `&:hover { }`
+and `@media { }` are skipped. The compiler prints a warning with the file and
+line for those, for text that is not a declaration, and for a line that looks
+like it is missing its semicolon.
+
 ## Supported properties
 
 kstyled supports **all React Native style properties** including:
@@ -155,13 +180,16 @@ kstyled supports **all React Native style properties** including:
 - **[ImageStyle](https://reactnative.dev/docs/image-style-props)** - All image styling properties (resize modes, tint, etc.)
 - **New Architecture features** - boxShadow, filter, outline properties
 
+What your React Native version does not support, it ignores or rejects, as it
+does with a style object.
+
 Properties can be written in either CSS kebab-case or React Native camelCase:
 
 ```tsx
-// Both work identically
+// Both forms work
 const Box = styled.View`
   background-color: #fff; /* kebab-case */
-  backgroundcolor: #fff; /* camelCase */
+  borderColor: #ccc; /* camelCase */
 `;
 ```
 

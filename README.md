@@ -52,6 +52,16 @@ const theme = defineTheme({
   radii: { control: 8 },
 });
 
+// Tell TypeScript about it, so that p.theme is checked and completed.
+type AppTheme = typeof theme;
+declare module 'kstyled' {
+  interface DefaultTheme {
+    colors: AppTheme['colors'];
+    space: AppTheme['space'];
+    radii: AppTheme['radii'];
+  }
+}
+
 const Button = styled(Pressable)<{ $pressed?: boolean }>`
   min-height: 44px;
   padding-vertical: ${(p) => p.theme.space.md}px;
@@ -86,6 +96,7 @@ Inline `css` templates are compiled even when they are declared inside a
 component:
 
 ```tsx
+import { Text } from 'react-native';
 import { css } from 'kstyled';
 
 function Status({ active }: { active: boolean }) {

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Plugin options
  */
@@ -38,34 +37,4 @@ export interface PluginOptions {
    * @default false
    */
   strict?: boolean;
-}
-
-/**
- * Parsed CSS property
- */
-export interface CSSProperty {
-  property: string;
-  value: string;
-  isDynamic: boolean;
-  isConditional: boolean;
-}
-
-/**
- * Parsed style rule
- */
-export interface StyleRule {
-  static: Record<string, any>;
-  dynamic: Array<{
-    condition?: string;
-    properties: Record<string, any>;
-  }>;
-}
-
-/**
- * Transform result
- */
-export interface TransformResult {
-  staticStyles: Record<string, any>;
-  dynamicPatchFn?: string;
-  styleKeys: string[];
 }

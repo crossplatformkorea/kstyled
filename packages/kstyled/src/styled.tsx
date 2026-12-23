@@ -34,11 +34,13 @@ import {
   mergeMetadata,
   createStaticStylesArray,
   attachMetadata,
+  flattenCompiledStyles,
 } from './utils/component-metadata';
 import {
   buildStyleArray,
   mergeDynamicPatches,
   createCombinedDynamicPatch,
+  withoutOverridden,
 } from './utils/style-merger';
 import {
   filterProps,
@@ -92,7 +94,14 @@ function styledFunction<C extends ComponentType<any>, P = {}, AttrsP = {}>(
     const { compiledStyles, styleKeys, getDynamicPatch, attrs } = metadata;
 
     // Extract base component's metadata (handles Animated components)
-    const baseMetadata = extractBaseMetadata(BaseComponent);
+    const extractedMetadata = extractBaseMetadata(BaseComponent);
+    const baseMetadata: StyleMetadata = {
+      ...extractedMetadata,
+      getDynamicPatch: withoutOverridden(
+        extractedMetadata.getDynamicPatch,
+        flattenCompiledStyles(compiledStyles, styleKeys)
+      ),
+    };
     const combinedAttrs = combineAttrs(baseMetadata.attrs, attrs);
     const hasAttrs = Boolean(combinedAttrs);
     const hasDynamicStyles = Boolean(
@@ -112,15 +121,45 @@ function styledFunction<C extends ComponentType<any>, P = {}, AttrsP = {}>(
       mergedStyleKeys
     );
 
+    const flatStaticStyle = flattenCompiledStyles(
+      mergedCompiledStyles,
+      mergedStyleKeys
+    );
+
+    const buildStyle = (
+      dynamicPatch: StyleObject | null,
+      attrsStyle: unknown,
+      externalStyle: unknown
+    ): unknown => {
+      // Pressable takes a function of its interaction state.
+      if (
+        typeof attrsStyle === 'function' ||
+        typeof externalStyle === 'function'
+      ) {
+        return (state: unknown) =>
+          buildStyle(
+            dynamicPatch,
+            typeof attrsStyle === 'function' ? attrsStyle(state) : attrsStyle,
+            typeof externalStyle === 'function'
+              ? externalStyle(state)
+              : externalStyle
+          );
+      }
+
+      return buildStyleArray(
+        mergedCompiledStyles,
+        mergedStyleKeys,
+        dynamicPatch,
+        (attrsStyle
+          ? [attrsStyle, externalStyle]
+          : externalStyle) as StyleValue,
+        flatStaticStyle
+      );
+    };
+
     const renderStatic = (props: Record<string, unknown>, ref: unknown) => {
-      const externalStyle = props.style as StyleValue;
-      const finalStyle = externalStyle
-        ? buildStyleArray(
-            mergedCompiledStyles,
-            mergedStyleKeys,
-            null,
-            externalStyle
-          )
+      const finalStyle = props.style
+        ? buildStyle(null, undefined, props.style)
         : staticStylesArray;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const Component = (props.as || targetComponent) as ComponentType<any>;
@@ -153,20 +192,14 @@ function styledFunction<C extends ComponentType<any>, P = {}, AttrsP = {}>(
         propsWithAttrs
       );
 
-      const attrsStyle = propsWithAttrs.style as StyleValue;
-      const resolvedExternalStyle = attrsStyle
-        ? ([attrsStyle, externalStyle] as StyleValue)
-        : (externalStyle as StyleValue);
-
       // Build style array with correct priority:
       // 1. Static compiled styles (lowest)
       // 2. Dynamic patch
       // 3. External inline styles (highest - ensures override)
-      const styles = buildStyleArray(
-        mergedCompiledStyles,
-        mergedStyleKeys,
+      const styles = buildStyle(
         dynamicPatch,
-        resolvedExternalStyle
+        propsWithAttrs.style,
+        externalStyle
       );
 
       // Filter props and add styles
@@ -314,185 +347,61 @@ export function __injectKStyledMetadata(
   return component;
 }
 
-// Add styled.View, styled.Text, etc. shortcuts and export
+// Spelled with import() because the declaration bundler drops imports that are
+// only used as `typeof View`, which would leave every shortcut typed `any`.
+type ReactNativeModule = typeof import('react-native');
+
+type ShortcutName =
+  | 'View'
+  | 'Text'
+  | 'Image'
+  | 'ImageBackground'
+  | 'ActivityIndicator'
+  | 'KeyboardAvoidingView'
+  | 'ScrollView'
+  | 'Switch'
+  | 'TouchableHighlight'
+  | 'TouchableOpacity'
+  | 'Pressable'
+  | 'TextInput'
+  | 'SafeAreaView'
+  | 'FlatList'
+  | 'SectionList';
 
 type StyledShortcuts = {
-  View: ReturnType<typeof styledFunction<typeof View>>;
-  Text: ReturnType<typeof styledFunction<typeof Text>>;
-  Image: ReturnType<typeof styledFunction<typeof Image>>;
-  ImageBackground: ReturnType<typeof styledFunction<typeof ImageBackground>>;
-  ActivityIndicator: ReturnType<
-    typeof styledFunction<typeof ActivityIndicator>
-  >;
-  KeyboardAvoidingView: ReturnType<
-    typeof styledFunction<typeof KeyboardAvoidingView>
-  >;
-  ScrollView: ReturnType<typeof styledFunction<typeof ScrollView>>;
-  Switch: ReturnType<typeof styledFunction<typeof Switch>>;
-  TouchableHighlight: ReturnType<
-    typeof styledFunction<typeof TouchableHighlight>
-  >;
-  TouchableOpacity: ReturnType<typeof styledFunction<typeof TouchableOpacity>>;
-  Pressable: ReturnType<typeof styledFunction<typeof Pressable>>;
-  TextInput: ReturnType<typeof styledFunction<typeof TextInput>>;
-  SafeAreaView: ReturnType<typeof styledFunction<typeof SafeAreaView>>;
-  FlatList: ReturnType<typeof styledFunction<typeof FlatList>>;
-  SectionList: ReturnType<typeof styledFunction<typeof SectionList>>;
+  [Name in ShortcutName]: StyledFactory<ReactNativeModule[Name]>;
 };
 
-// Lazy initialization of styled shortcuts to avoid importing
-// FlatList/SectionList at module load time (prevents Platform.OS issues in tests)
-const styledShortcuts: Partial<StyledShortcuts> = {};
-
-// Create the styled object with lazy getters using defineProperty
 export const styled = styledFunction as typeof styledFunction & StyledShortcuts;
 
-// Define lazy getters for each component to avoid eager module loading
-Object.defineProperty(styled, 'View', {
-  get() {
-    return (
-      styledShortcuts.View || (styledShortcuts.View = styledFunction(View))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'Text', {
-  get() {
-    return (
-      styledShortcuts.Text || (styledShortcuts.Text = styledFunction(Text))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'Image', {
-  get() {
-    return (
-      styledShortcuts.Image || (styledShortcuts.Image = styledFunction(Image))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'ImageBackground', {
-  get() {
-    return (
-      styledShortcuts.ImageBackground ||
-      (styledShortcuts.ImageBackground = styledFunction(ImageBackground))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'ActivityIndicator', {
-  get() {
-    return (
-      styledShortcuts.ActivityIndicator ||
-      (styledShortcuts.ActivityIndicator = styledFunction(ActivityIndicator))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'KeyboardAvoidingView', {
-  get() {
-    return (
-      styledShortcuts.KeyboardAvoidingView ||
-      (styledShortcuts.KeyboardAvoidingView =
-        styledFunction(KeyboardAvoidingView))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'ScrollView', {
-  get() {
-    return (
-      styledShortcuts.ScrollView ||
-      (styledShortcuts.ScrollView = styledFunction(ScrollView))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'Switch', {
-  get() {
-    return (
-      styledShortcuts.Switch ||
-      (styledShortcuts.Switch = styledFunction(Switch))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'TouchableHighlight', {
-  get() {
-    return (
-      styledShortcuts.TouchableHighlight ||
-      (styledShortcuts.TouchableHighlight = styledFunction(TouchableHighlight))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'TouchableOpacity', {
-  get() {
-    return (
-      styledShortcuts.TouchableOpacity ||
-      (styledShortcuts.TouchableOpacity = styledFunction(TouchableOpacity))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'Pressable', {
-  get() {
-    return (
-      styledShortcuts.Pressable ||
-      (styledShortcuts.Pressable = styledFunction(Pressable))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'TextInput', {
-  get() {
-    return (
-      styledShortcuts.TextInput ||
-      (styledShortcuts.TextInput = styledFunction(TextInput))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'SafeAreaView', {
-  get() {
-    return (
-      styledShortcuts.SafeAreaView ||
-      (styledShortcuts.SafeAreaView = styledFunction(SafeAreaView))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'FlatList', {
-  get() {
-    return (
-      styledShortcuts.FlatList ||
-      (styledShortcuts.FlatList = styledFunction(FlatList))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
-Object.defineProperty(styled, 'SectionList', {
-  get() {
-    return (
-      styledShortcuts.SectionList ||
-      (styledShortcuts.SectionList = styledFunction(SectionList))
-    );
-  },
-  enumerable: true,
-  configurable: true,
-});
+// styled.View, styled.Text, etc. Read lazily: some React Native components
+// have side effects or a deprecation warning on access.
+const shortcuts: { [Name in ShortcutName]: () => ReactNativeModule[Name] } = {
+  View: () => View,
+  Text: () => Text,
+  Image: () => Image,
+  ImageBackground: () => ImageBackground,
+  ActivityIndicator: () => ActivityIndicator,
+  KeyboardAvoidingView: () => KeyboardAvoidingView,
+  ScrollView: () => ScrollView,
+  Switch: () => Switch,
+  TouchableHighlight: () => TouchableHighlight,
+  TouchableOpacity: () => TouchableOpacity,
+  Pressable: () => Pressable,
+  TextInput: () => TextInput,
+  SafeAreaView: () => SafeAreaView,
+  FlatList: () => FlatList,
+  SectionList: () => SectionList,
+};
+
+for (const name of Object.keys(shortcuts) as Array<keyof typeof shortcuts>) {
+  let factory: unknown;
+  Object.defineProperty(styled, name, {
+    get: () =>
+      factory ||
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (factory = styledFunction(shortcuts[name]() as ComponentType<any>)),
+    enumerable: true,
+    configurable: true,
+  });
+}

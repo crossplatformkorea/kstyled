@@ -8,10 +8,13 @@ import type {
 } from '../types/styled-types';
 import type { CompiledStyles } from '../types';
 import {
-  normalizeStyleDeclaration,
-  normalizeStyleProperty,
-  normalizeStyleValue,
-} from '../css-runtime-parser';
+  assignStyle,
+  normalizeDeclaration,
+  normalizeStyles,
+  overrideBelow,
+  replacedBy,
+  type Style,
+} from '../css-core';
 
 type StyleValueLike = StyleValue | ReadonlyArray<StyleValueLike>;
 
@@ -54,11 +57,11 @@ export function expandShorthandProperties(styleObj: any): any {
 
       // Expand padding shorthand to all four sides
       if (key === 'padding') {
-        Object.assign(result, normalizeStyleDeclaration(key, value));
+        Object.assign(result, normalizeDeclaration(key, value));
       }
       // Expand margin shorthand to all four sides
       else if (key === 'margin') {
-        Object.assign(result, normalizeStyleDeclaration(key, value));
+        Object.assign(result, normalizeDeclaration(key, value));
       }
       // Expand paddingHorizontal to paddingLeft + paddingRight
       else if (key === 'paddingHorizontal') {
@@ -95,12 +98,16 @@ export function expandShorthandProperties(styleObj: any): any {
  * 1. Compiled static styles (lowest priority)
  * 2. Dynamic patch styles
  * 3. External styles (highest priority)
+ *
+ * `flatStyle` is the static part as one object. A shorthand further up the
+ * list, such as `borderRadius`, needs it to replace corners set below.
  */
 export function buildStyleArray(
   compiledStyles: CompiledStyles | undefined,
   styleKeys: string[] | undefined,
   dynamicPatch: StyleObject | null,
-  externalStyle: StyleValue
+  externalStyle: StyleValue,
+  flatStyle?: Style
 ): StyleArray {
   const styles: StyleArray = [];
 
@@ -113,7 +120,11 @@ export function buildStyleArray(
 
   // Add dynamic patch
   if (dynamicPatch) {
-    styles.push(dynamicPatch);
+    styles.push(
+      flatStyle
+        ? (overrideBelow(dynamicPatch as Style, flatStyle) as StyleObject)
+        : dynamicPatch
+    );
   }
 
   // Add external styles last (highest priority)
@@ -132,77 +143,16 @@ export function buildStyleArray(
 
     // Expand shorthand properties for proper override
     const expanded = expandShorthandProperties(styleValue);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    styles.push(expanded as any);
+    styles.push(
+      typeof expanded === 'object' && (flatStyle || dynamicPatch)
+        ? overrideBelow(expanded, flatStyle, dynamicPatch as Style | null)
+        : expanded
+    );
   };
 
   pushExternalStyle(externalStyle);
 
   return styles;
-}
-
-/**
- * Normalize all values in a style object
- * Converts string values like '16px' to numbers
- * Handles nested transform arrays
- */
-function normalizeStyleObject(
-  styleObj: StyleObject | null
-): StyleObject | null {
-  if (!styleObj) return null;
-
-  const source = styleObj as unknown as Record<string, unknown>;
-  let normalized: StyleObject | undefined;
-  for (const key in source) {
-    if (Object.prototype.hasOwnProperty.call(source, key)) {
-      const value = source[key];
-
-      // Handle transform array specially
-      if (key === 'transform' && Array.isArray(value)) {
-        let normalizedTransforms: unknown[] | undefined;
-        value.forEach((transformObj: unknown, index: number) => {
-          if (typeof transformObj === 'object' && transformObj !== null) {
-            const transformRecord = transformObj as Record<string, unknown>;
-            let normalizedTransform: Record<string, unknown> | undefined;
-            for (const transformKey in transformRecord) {
-              if (
-                Object.prototype.hasOwnProperty.call(
-                  transformRecord,
-                  transformKey
-                )
-              ) {
-                const transformValue = transformRecord[transformKey];
-                const nextValue = normalizeStyleValue(transformValue);
-                if (nextValue !== transformValue) {
-                  normalizedTransform ||= { ...transformRecord };
-                  normalizedTransform[transformKey] = nextValue;
-                }
-              }
-            }
-
-            if (normalizedTransform) {
-              normalizedTransforms ||= [...value];
-              normalizedTransforms[index] = normalizedTransform;
-            }
-          }
-        });
-
-        if (normalizedTransforms) {
-          normalized ||= { ...styleObj };
-          (normalized as unknown as Record<string, unknown>)[key] =
-            normalizedTransforms;
-        }
-      } else {
-        const normalizedValue = normalizeStyleProperty(key, value);
-        if (normalizedValue !== value) {
-          normalized ||= { ...styleObj };
-          (normalized as unknown as Record<string, unknown>)[key] =
-            normalizedValue;
-        }
-      }
-    }
-  }
-  return expandShorthandProperties(normalized || styleObj);
 }
 
 /**
@@ -215,29 +165,23 @@ export function mergeDynamicPatches(
   getDynamicPatch: DynamicPatchFunction | undefined,
   mergedProps: PropsWithTheme
 ): StyleObject | null {
-  const baseDynamicPatch = baseMetadata.getDynamicPatch
-    ? baseMetadata.getDynamicPatch(mergedProps)
-    : null;
+  const basePatch = baseMetadata.getDynamicPatch?.(mergedProps);
+  const childPatch = getDynamicPatch?.(mergedProps);
 
-  const childDynamicPatch = getDynamicPatch
-    ? getDynamicPatch(mergedProps)
-    : null;
-
-  // Merge dynamic patches (child overrides parent)
-  if (!baseDynamicPatch && !childDynamicPatch) {
+  if (!basePatch && !childPatch) {
     return null;
   }
 
-  if (!baseDynamicPatch) {
-    return normalizeStyleObject(childDynamicPatch);
+  const base = basePatch && normalizeStyles(basePatch as Style, mergedProps);
+  const child = childPatch && normalizeStyles(childPatch as Style, mergedProps);
+
+  if (!base || !child) {
+    return (base || child) as StyleObject;
   }
 
-  if (!childDynamicPatch) {
-    return normalizeStyleObject(baseDynamicPatch);
-  }
-
-  // Normalize all values in the merged patch
-  return normalizeStyleObject({ ...baseDynamicPatch, ...childDynamicPatch });
+  const merged = { ...base };
+  assignStyle(merged, child);
+  return merged as StyleObject;
 }
 
 /**
@@ -247,10 +191,6 @@ export function createCombinedDynamicPatch(
   baseMetadata: StyleMetadata,
   getDynamicPatch: DynamicPatchFunction | undefined
 ): DynamicPatchFunction | undefined {
-  if (!baseMetadata.getDynamicPatch && !getDynamicPatch) {
-    return undefined;
-  }
-
   if (!baseMetadata.getDynamicPatch) {
     return getDynamicPatch;
   }
@@ -259,10 +199,48 @@ export function createCombinedDynamicPatch(
     return baseMetadata.getDynamicPatch;
   }
 
-  return (props: PropsWithTheme) => {
-    const basePatch = baseMetadata.getDynamicPatch!(props);
-    const childPatch = getDynamicPatch(props);
+  return (props: PropsWithTheme) =>
+    mergeDynamicPatches(baseMetadata, getDynamicPatch, props);
+}
 
-    return basePatch || childPatch ? { ...basePatch, ...childPatch } : null;
+/**
+ * Let a child's static styles win over its parent's dynamic ones.
+ *
+ * Dynamic patches are applied after every static style, so the parent's
+ * dynamic values for properties the child sets have to be left out.
+ */
+export function withoutOverridden(
+  getDynamicPatch: DynamicPatchFunction | undefined,
+  childStyle: Style
+): DynamicPatchFunction | undefined {
+  if (!getDynamicPatch) {
+    return undefined;
+  }
+
+  const overridden = new Set<string>();
+  for (const key of Object.keys(childStyle)) {
+    for (const replaced of replacedBy(key)) {
+      overridden.add(replaced);
+    }
+  }
+  if (overridden.size === 0) {
+    return getDynamicPatch;
+  }
+
+  return (props: PropsWithTheme) => {
+    const patch = getDynamicPatch(props);
+    if (!patch) {
+      return patch;
+    }
+
+    // Normalized first, so that `padding` is compared side by side.
+    const normalized = normalizeStyles(patch as Style, props);
+    const visible: Style = {};
+    for (const key of Object.keys(normalized)) {
+      if (!overridden.has(key)) {
+        visible[key] = normalized[key];
+      }
+    }
+    return visible as StyleObject;
   };
 }

@@ -53,7 +53,7 @@ Ensure both packages are installed - the runtime and the babel plugin.
 ```bash
 # 1. Check babel.config.js
 module.exports = {
-  presets: ['module:metro-react-native-babel-preset'],
+  presets: ['module:@react-native/babel-preset'],
   plugins: ['babel-plugin-kstyled'],
 };
 
@@ -86,9 +86,9 @@ export default function App() {
   );
 }
 
-// ❌ Wrong - no ThemeProvider
+// ❌ Wrong - no ThemeProvider: p.theme.colors is empty, and useTheme() throws
 export default function App() {
-  return <YourApp />; // Theme won't work
+  return <YourApp />;
 }
 ```
 
@@ -96,49 +96,58 @@ export default function App() {
 
 **Symptom**: Props with `$` prefix don't affect styles.
 
-**Cause**: Using regular props instead of transient props, or incorrect syntax.
+**Cause**: The interpolation is not a function, or the prop has another name.
+
+A prop without `$` works too, but it is also passed on to the native component.
 
 **Solution**:
 
 ```tsx
-// ✅ Correct - use $ prefix
+// ✅ Correct - a function that reads a transient prop
 const Button = styled.Pressable`
   background-color: ${(p) => (p.$variant === 'primary' ? 'blue' : 'gray')};
 `;
 
 <Button $variant="primary" />;
 
-// ❌ Wrong - no $ prefix
+// ❌ Wrong - evaluated once, when the module loads
 const Button = styled.Pressable`
-  background-color: ${(p) => (p.variant === 'primary' ? 'blue' : 'gray')};
+  background-color: ${variant === 'primary' ? 'blue' : 'gray'};
 `;
-<Button variant="primary" />; // Won't work, variant passed to component
 ```
 
-### CSS inline not parsing
+### `css` misses its theme colors
 
-**Symptom**: `css` helper shows errors or doesn't work.
+**Symptom**: `css` warns that it skipped its dynamic styles.
 
-**Cause**: Using css at build time instead of runtime, or syntax error.
+**Cause**: `css` returns a style, not a component, so it has no props or theme to
+give to an interpolated function.
 
 **Solution**:
 
 ```tsx
-import { css } from 'kstyled';
+import { css, useTheme } from 'kstyled';
 
-// ✅ Correct - use in style prop
-<View
-  style={css`
-    padding: 16px;
-    background-color: ${color};
-  `}
-/>;
-
-// ❌ Wrong - trying to use outside style prop
-const styles = css`
-  padding: 16px;
-`; // Won't work as expected
+function Card() {
+  const theme = useTheme();
+  return (
+    <View
+      style={css`
+        padding: 16px;
+        background-color: ${theme.colors.surface};
+      `}
+    />
+  );
+}
 ```
+
+### Part of a style is missing
+
+**Cause**: A missing semicolon makes one declaration swallow the next, and nested
+blocks such as `&:hover { }` are skipped.
+
+**Solution**: Look for `[babel-plugin-kstyled]` warnings in the bundler output.
+They name the file and line. Clear the cache to see them again.
 
 ## Performance Issues
 
@@ -155,32 +164,18 @@ const styles = css`
    const Card = styled.View`
      padding: ${(p) => (p.$size === 'small' ? '8px' : '16px')};
      margin: ${(p) => (p.$size === 'small' ? '4px' : '8px')};
-     background: ${(p) => p.$color};
+     background-color: ${(p) => p.$color};
    `;
 
    // ✅ Better - static styles extracted
    const Card = styled.View`
      border-radius: 8px; /* Static */
      padding: ${(p) => (p.$size === 'small' ? '8px' : '16px')};
-     background: ${(p) => p.$color};
+     background-color: ${(p) => p.$color};
    `;
    ```
 
-2. **Use StyleSheet for purely static styles**:
-
-   ```tsx
-   // For large static style objects, use StyleSheet directly
-   import { StyleSheet } from 'react-native';
-
-   const styles = StyleSheet.create({
-     container: {
-       flex: 1,
-       backgroundColor: '#fff',
-     },
-   });
-   ```
-
-3. **Minimize re-renders**:
+2. **Minimize re-renders**:
    ```tsx
    // ✅ Good - memoized
    const Card = React.memo(styled.View`
@@ -244,19 +239,14 @@ const Button = styled.Pressable<ButtonProps>`
 
 ### "Property '$variant' does not exist"
 
-**Cause**: TypeScript doesn't know about transient props.
+**Cause**: The props of a styled component are the ones you give it.
 
-**Solution**: Add type declarations:
+**Solution**: Declare them where the component is created:
 
 ```tsx
-// types.d.ts or in component file
-declare module 'kstyled' {
-  export interface DefaultTransientProps {
-    $variant?: string;
-    $size?: string;
-    // Add your common transient props
-  }
-}
+const Button = styled.Pressable<{ $variant?: 'primary' | 'secondary' }>`
+  background-color: ${(p) => (p.$variant === 'primary' ? 'blue' : 'gray')};
+`;
 ```
 
 ## Platform-Specific Issues
@@ -294,7 +284,7 @@ Enable debug mode to see Babel transformations:
 ```js
 // babel.config.js
 module.exports = {
-  presets: ['module:metro-react-native-babel-preset'],
+  presets: ['module:@react-native/babel-preset'],
   plugins: [
     [
       'babel-plugin-kstyled',

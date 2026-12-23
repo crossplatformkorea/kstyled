@@ -1,7 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/runtime" },
+    { "path": "./packages/kstyled" },
     { "path": "./packages/babel-plugin-kstyled" },
     { "path": "./packages/example" }
   ]
