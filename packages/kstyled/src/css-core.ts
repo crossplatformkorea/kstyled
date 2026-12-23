@@ -487,7 +487,13 @@ const expandFont: Expander = (value) => {
   }
 
   const fontSize = parseScalar(match[2]);
-  const style: Style = { fontSize, fontFamily: parseText(match[4]) };
+  // As in CSS, what the shorthand leaves out goes back to normal.
+  const style: Style = {
+    fontStyle: 'normal',
+    fontWeight: 'normal',
+    fontSize,
+    fontFamily: parseText(match[4]),
+  };
   for (const token of tokenize(match[1])) {
     if (/^(?:bold|\d+)$/.test(token)) {
       style.fontWeight = token;
@@ -817,6 +823,10 @@ export function normalizeProperty(key: string, value: any, props?: any): any {
   return resolved.style ? resolved.style[key] : resolved.value;
 }
 
+/** Whether `key` is a shorthand for another property of the same style. */
+const coversPart = (source: Style, key: string): boolean =>
+  Boolean(coversOf(key)?.some((covered) => own(source, covered)));
+
 /** Normalize a dynamic style object. Returns the input when nothing changes. */
 export function normalizeStyles(source: Style, props?: any): Style {
   let result: Style | undefined;
@@ -827,14 +837,15 @@ export function normalizeStyles(source: Style, props?: any): Style {
       !result &&
       typeof input === 'number' &&
       key !== 'fontWeight' &&
-      !own(PER_SIDE, key)
+      !own(PER_SIDE, key) &&
+      !coversPart(source, key)
     ) {
       continue;
     }
     const { style, value } = resolveDeclaration(key, input, props);
 
     if (!result) {
-      if (!style && value === input) {
+      if (!style && value === input && !coversPart(source, key)) {
         continue;
       }
       result = {};

@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 0.5.0 - 2026-12-23
 
 The Babel plugin and the runtime parser now share one implementation of what a
 CSS declaration means, so a template gives the same style whether or not it was
@@ -22,7 +22,8 @@ Check the following in your app:
   child's shorthand overrides its parent's longhand. `padding: 16px` on top of
   `padding: 4px 8px` used to keep `4` and `8`.
 - `borderRadius` and `borderWidth` in the `style` prop override single corners
-  and sides from the template, as `padding` and `margin` already did.
+  and sides from the template and from `attrs`, as `padding` and `margin`
+  already did.
 - `${50}%`, `${50}vh` and `${50}vw` keep their unit. They used to become `50`.
 - `false` and empty strings count as no value, so `${(p) => p.$on && 'red'}` no
   longer passes `false` to React Native.
@@ -37,7 +38,8 @@ Check the following in your app:
   `background`, and multi-value `border-radius`, `border-width`, `border-color`,
   `inset`, `gap` and `*-block` / `*-inline`.
 - Accept whole declarations as an interpolation: a `css` style, a style object,
-  a string, or a falsy value that adds nothing.
+  a string, or a falsy value that adds nothing. It takes part in the source order
+  like the declarations around it.
 - Support style functions, such as the one `Pressable` takes, in the `style`
   prop of a styled component.
 - Compile namespace imports, several import aliases, and chained `.attrs()`.

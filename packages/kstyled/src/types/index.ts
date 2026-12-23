@@ -139,7 +139,8 @@ export interface VariantsConfig<P = {}> {
  */
 export type AttrsFunction<P = {}> = (
   props: P & { theme: DefaultTheme }
-) => Partial<P> & Record<string, unknown>;
+) => // `any`, because an interface is not assignable to Record<string, unknown>.
+Partial<P> & Record<string, any>;
 
 /**
  * Styled component with attrs and other methods

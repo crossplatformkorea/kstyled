@@ -247,7 +247,7 @@ function buildDynamicStyle(
   entries: DynamicEntry[],
   context: TemplateContext,
   css?: t.Expression
-): t.ObjectExpression {
+): t.Expression {
   const callCss = (
     target: t.Expression,
     method: string,
@@ -258,46 +258,67 @@ function buildDynamicStyle(
       args
     );
 
-  return t.objectExpression(
-    entries.map(({ key, value }) => {
-      if (key === null) {
-        const target =
-          css ||
-          addImport(
-            context.path,
-            context.state,
-            'css',
-            context.state.opts.importName || 'kstyled'
-          );
-        return t.spreadElement(
-          callCss(target, '__mixin', [
-            buildValue(value, context),
-            t.cloneNode(context.props),
+  const buildEntry = (key: string, value: DynamicEntry['value']) => {
+    const expression = buildValue(value, context);
+    if (!css) {
+      return t.objectProperty(toPropertyKey(key), expression);
+    }
+    return isShorthand(key)
+      ? t.spreadElement(
+          callCss(css, '__normalizeStyleDeclaration', [
+            t.stringLiteral(key),
+            expression,
+          ])
+        )
+      : t.objectProperty(
+          toPropertyKey(key),
+          callCss(css, '__normalizeStyleValue', [
+            t.stringLiteral(key),
+            expression,
           ])
         );
-      }
+  };
 
-      const expression = buildValue(value, context);
-      if (!css) {
-        return t.objectProperty(toPropertyKey(key), expression);
-      }
-      return isShorthand(key)
-        ? t.spreadElement(
-            callCss(css, '__normalizeStyleDeclaration', [
-              t.stringLiteral(key),
-              expression,
+  // Styled components apply the shorthands of one object in order at render
+  // time, but the ones in a css`` template are expanded in place.
+  const needsOrder =
+    hasMixin(entries) ||
+    (css &&
+      entries.length > 1 &&
+      entries.some(({ key }) => key !== null && isShorthand(key)));
+
+  if (!needsOrder) {
+    return t.objectExpression(
+      entries.map(({ key, value }) => buildEntry(key as string, value))
+    );
+  }
+
+  // Which properties these set is only known at render time, so one object
+  // literal could keep a side that a later shorthand replaces.
+  const target =
+    css ||
+    addImport(
+      context.path,
+      context.state,
+      'css',
+      context.state.opts.importName || 'kstyled'
+    );
+  return callCss(target, '__compose', [
+    t.arrayExpression(
+      entries.map(({ key, value }) =>
+        key === null
+          ? callCss(target, '__mixin', [
+              buildValue(value, context),
+              t.cloneNode(context.props),
             ])
-          )
-        : t.objectProperty(
-            toPropertyKey(key),
-            callCss(css, '__normalizeStyleValue', [
-              t.stringLiteral(key),
-              expression,
-            ])
-          );
-    })
-  );
+          : t.objectExpression([buildEntry(key, value)])
+      )
+    ),
+  ]);
 }
+
+const hasMixin = (entries: DynamicEntry[]): boolean =>
+  entries.some(({ key }) => key === null);
 
 /**
  * Name for the props parameter of the generated function. It must not capture
@@ -391,9 +412,9 @@ function compileCss(
     props: t.objectExpression([]),
   };
   const css = path.node.tag;
-  const readsProps = context.expressions.some((expression) =>
-    isFunction(unwrap(expression))
-  );
+  const needsRuntime =
+    hasMixin(parsed.dynamic) ||
+    context.expressions.some((expression) => isFunction(unwrap(expression)));
   const dynamicStyle =
     parsed.dynamic.length > 0
       ? buildDynamicStyle(parsed.dynamic, context, css)
@@ -401,9 +422,10 @@ function compileCss(
   const styleId = hoistStaticStyle(context, parsed.static);
 
   let compiled: t.Expression;
-  if (dynamicStyle && readsProps) {
+  if (dynamicStyle && needsRuntime) {
     // css`` has no props to give, so reading a theme here throws. The runtime
-    // catches that and keeps the static part.
+    // catches that and keeps the static part. It also lets a shorthand from a
+    // mixin replace static sides.
     compiled = t.callExpression(
       t.memberExpression(t.cloneNode(css), t.identifier('__withStyles')),
       [

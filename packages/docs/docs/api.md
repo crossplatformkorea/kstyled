@@ -96,6 +96,7 @@ empty `colors`, `space`, `radii`, `fontSizes` and `fonts` objects.
 
 ```tsx
 import { useTheme } from 'kstyled';
+import { appTheme } from './theme';
 
 function MyComponent() {
   // Or useTheme() after extending DefaultTheme, see below.

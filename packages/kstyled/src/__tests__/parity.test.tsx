@@ -153,7 +153,22 @@ const TABLE: Record<string, Row[]> = {
     },
     {
       css: "font: 20px/1.5 'Open Sans';",
-      style: { fontSize: 20, lineHeight: 30, fontFamily: 'Open Sans' },
+      style: {
+        fontStyle: 'normal',
+        fontWeight: 'normal',
+        fontSize: 20,
+        lineHeight: 30,
+        fontFamily: 'Open Sans',
+      },
+    },
+    {
+      css: 'font-style: italic; font-weight: 700; font: 16px Inter;',
+      style: {
+        fontStyle: 'normal',
+        fontWeight: 'normal',
+        fontSize: 16,
+        fontFamily: 'Inter',
+      },
     },
     {
       css: 'font-variant: small-caps tabular-nums;',
@@ -739,6 +754,19 @@ describe.each(MODES)('component contract (%s)', (mode: Mode) => {
       .mockImplementation(() => undefined);
     const result = evaluate(
       'const result = css`opacity: 1; color: ${({ theme }) => theme.colors.text};`;',
+      mode
+    );
+    expect(effective(result)).toEqual({ opacity: 1 });
+    warn.mockRestore();
+  });
+
+  test('css`` survives a named function that needs a theme', () => {
+    const warn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+    const result = evaluate(
+      `const getColor = ({ theme }) => theme.colors.text;
+       const result = css\`opacity: 1; color: \${getColor};\`;`,
       mode
     );
     expect(effective(result)).toEqual({ opacity: 1 });

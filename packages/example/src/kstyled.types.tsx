@@ -55,3 +55,13 @@ export function Usage() {
     </Themed>
   );
 }
+
+interface NativeProps {
+  testID?: string;
+}
+type NativeAttrs = { testID?: string };
+const nativeProps: NativeProps = { testID: 'card' };
+// An interface has no index signature, so it is not a Record<string, unknown>.
+export const FromInterface = styled(View).attrs<NativeAttrs>(() => nativeProps)`
+  opacity: 1;
+`;

@@ -9,6 +9,7 @@ import { StyleSheet } from 'react-native';
 import {
   Slot,
   SlotText,
+  assignStyle,
   joinTemplate,
   normalizeStyles,
   parseTemplate,
@@ -46,6 +47,15 @@ export function resolveMixin(input: any, props: any): Style {
     : {};
 }
 
+/** @internal Join parts of a dynamic style, so that later ones win. */
+export function composeStyles(parts: Style[]): Style {
+  const result: Style = {};
+  for (const part of parts) {
+    assignStyle(result, part);
+  }
+  return result;
+}
+
 function evaluate(value: any, expressions: any[], props: any): any {
   if (value instanceof Slot) {
     const expression = expressions[value.index];
@@ -81,11 +91,10 @@ function createDynamicGetter(
     const result: Style = {};
     for (const { key, value } of entries) {
       const resolved = evaluate(value, expressions, props);
-      if (key === null) {
-        Object.assign(result, resolveMixin(resolved, props));
-      } else {
-        result[key] = resolved;
-      }
+      assignStyle(
+        result,
+        key === null ? resolveMixin(resolved, props) : { [key]: resolved }
+      );
     }
     return result;
   };

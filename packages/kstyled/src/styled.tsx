@@ -150,10 +150,9 @@ function styledFunction<C extends ComponentType<any>, P = {}, AttrsP = {}>(
         mergedCompiledStyles,
         mergedStyleKeys,
         dynamicPatch,
-        (attrsStyle
-          ? [attrsStyle, externalStyle]
-          : externalStyle) as StyleValue,
-        flatStaticStyle
+        externalStyle as StyleValue,
+        flatStaticStyle,
+        attrsStyle as StyleValue
       );
     };
 

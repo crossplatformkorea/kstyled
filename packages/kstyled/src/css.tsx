@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { StyleSheet } from 'react-native';
 import type { CompiledStyles } from './types';
 import type { StyleObject, StyleValue } from './types/styled-types';
 import {
@@ -6,8 +7,10 @@ import {
   normalizeDeclaration,
   normalizeProperty,
   normalizeStyles,
+  overrideBelow,
+  type Style,
 } from './css-core';
-import { parseCSS, resolveMixin } from './css-runtime-parser';
+import { composeStyles, parseCSS, resolveMixin } from './css-runtime-parser';
 
 let didWarnAboutRuntimeFallback = false;
 
@@ -22,6 +25,19 @@ function warnAboutDynamicFailure(error: unknown): void {
         'css`` does not receive props or a theme; use styled, or read them before the template.',
       error
     );
+  }
+}
+
+/**
+ * The compiler cannot always tell that an interpolation is a function, for
+ * example when it is imported, so one that fails must not take the app down.
+ */
+function orSkip<Result>(normalize: () => Result, skipped: Result): Result {
+  try {
+    return normalize();
+  } catch (error) {
+    warnAboutDynamicFailure(error);
+    return skipped;
   }
 }
 
@@ -60,6 +76,9 @@ interface CssFactory {
 
   /** @internal Used by babel-plugin-kstyled for interpolated declarations. */
   __mixin(value: any, props: any): Record<string, any>;
+
+  /** @internal Used by babel-plugin-kstyled to keep mixins in source order. */
+  __compose(parts: Record<string, any>[]): Record<string, any>;
 
   /**
    * Fallback: Called when used as tagged template without Babel transform
@@ -116,9 +135,12 @@ export const css: CssFactory = Object.assign(
     }
   },
   {
-    __normalizeStyleDeclaration: normalizeDeclaration,
-    __normalizeStyleValue: normalizeProperty,
+    __normalizeStyleDeclaration: (property: string, value: any) =>
+      orSkip(() => normalizeDeclaration(property, value), {}),
+    __normalizeStyleValue: (property: string, value: any) =>
+      orSkip(() => normalizeProperty(property, value), undefined),
     __mixin: resolveMixin,
+    __compose: composeStyles,
     __withStyles: function (metadata: CssMetadata): any {
       const { compiledStyles, styleKeys, getDynamicPatch } = metadata;
 
@@ -139,7 +161,12 @@ export const css: CssFactory = Object.assign(
       // So SCREEN_WIDTH and other module-level constants work correctly
       if (getDynamicPatch) {
         try {
-          const dynamicPatch = getDynamicPatch({});
+          // A mixin can bring a shorthand that has to replace static sides.
+          const dynamicPatch = styles.reduce(
+            (patch, style) =>
+              overrideBelow(patch, StyleSheet.flatten(style) as Style),
+            getDynamicPatch({}) || {}
+          );
 
           if (dynamicPatch && Object.keys(dynamicPatch).length > 0) {
             // Automatic memoization: Create hash from dynamic values

@@ -97,7 +97,8 @@ export function expandShorthandProperties(styleObj: any): any {
  * Build style array with correct priority order:
  * 1. Compiled static styles (lowest priority)
  * 2. Dynamic patch styles
- * 3. External styles (highest priority)
+ * 3. The style from attrs
+ * 4. External styles (highest priority)
  *
  * `flatStyle` is the static part as one object. A shorthand further up the
  * list, such as `borderRadius`, needs it to replace corners set below.
@@ -107,7 +108,8 @@ export function buildStyleArray(
   styleKeys: string[] | undefined,
   dynamicPatch: StyleObject | null,
   externalStyle: StyleValue,
-  flatStyle?: Style
+  flatStyle?: Style,
+  attrsStyle?: StyleValue
 ): StyleArray {
   const styles: StyleArray = [];
 
@@ -129,28 +131,44 @@ export function buildStyleArray(
 
   // Add external styles last (highest priority)
   // IMPORTANT: Expand shorthand properties to match base style specificity
-  const pushExternalStyle = (styleValue: StyleValueLike): void => {
+  const pushExternalStyle = (
+    styleValue: StyleValueLike,
+    below?: Style,
+    collect?: Style
+  ): void => {
     if (!styleValue) {
       return;
     }
 
     if (Array.isArray(styleValue)) {
       for (const nestedStyle of styleValue) {
-        pushExternalStyle(nestedStyle);
+        pushExternalStyle(nestedStyle, below, collect);
       }
       return;
     }
 
     // Expand shorthand properties for proper override
-    const expanded = expandShorthandProperties(styleValue);
-    styles.push(
-      typeof expanded === 'object' && (flatStyle || dynamicPatch)
-        ? overrideBelow(expanded, flatStyle, dynamicPatch as Style | null)
-        : expanded
-    );
+    let expanded = expandShorthandProperties(styleValue);
+    if (typeof expanded === 'object') {
+      expanded = overrideBelow(
+        expanded,
+        flatStyle,
+        dynamicPatch as Style | null
+      );
+      expanded = below ? overrideBelow(expanded, below) : expanded;
+      if (collect) {
+        Object.assign(collect, expanded);
+      }
+    }
+    styles.push(expanded);
   };
 
-  pushExternalStyle(externalStyle);
+  let flatAttrsStyle: Style | undefined;
+  if (attrsStyle) {
+    flatAttrsStyle = {};
+    pushExternalStyle(attrsStyle, undefined, flatAttrsStyle);
+  }
+  pushExternalStyle(externalStyle, flatAttrsStyle);
 
   return styles;
 }
@@ -217,8 +235,11 @@ export function withoutOverridden(
     return undefined;
   }
 
+  const childKeys = Object.keys(childStyle);
+  /** Property of the parent -> properties of the child it would reach. */
+  const childParts: Record<string, string[]> = {};
   const overridden = new Set<string>();
-  for (const key of Object.keys(childStyle)) {
+  for (const key of childKeys) {
     for (const replaced of replacedBy(key)) {
       overridden.add(replaced);
     }
@@ -239,6 +260,16 @@ export function withoutOverridden(
     for (const key of Object.keys(normalized)) {
       if (!overridden.has(key)) {
         visible[key] = normalized[key];
+      }
+    }
+    // A shorthand that stays, such as `gap`, must not reach the `row-gap` of
+    // the child.
+    for (const key of Object.keys(visible)) {
+      childParts[key] ||= childKeys.filter((childKey) =>
+        replacedBy(key).includes(childKey)
+      );
+      for (const part of childParts[key]) {
+        visible[part] = childStyle[part];
       }
     }
     return visible as StyleObject;
