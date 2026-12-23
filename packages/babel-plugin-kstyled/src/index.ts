@@ -258,7 +258,11 @@ function buildDynamicStyle(
       args
     );
 
-  const buildEntry = (key: string, value: DynamicEntry['value']) => {
+  const buildEntry = (
+    key: string,
+    value: DynamicEntry['value'],
+    isPart = false
+  ) => {
     const expression = buildValue(value, context);
     if (!css) {
       return t.objectProperty(toPropertyKey(key), expression);
@@ -268,6 +272,7 @@ function buildDynamicStyle(
           callCss(css, '__normalizeStyleDeclaration', [
             t.stringLiteral(key),
             expression,
+            ...(isPart ? [t.booleanLiteral(true)] : []),
           ])
         )
       : t.objectProperty(
@@ -311,7 +316,7 @@ function buildDynamicStyle(
               buildValue(value, context),
               t.cloneNode(context.props),
             ])
-          : t.objectExpression([buildEntry(key, value)])
+          : t.objectExpression([buildEntry(key, value, true)])
       )
     ),
   ]);

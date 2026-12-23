@@ -1,6 +1,16 @@
 /* eslint-disable @typescript-eslint/no-empty-object-type, @typescript-eslint/no-explicit-any */
-import type { ComponentType, ComponentProps } from 'react';
-import type { ImageStyle, TextStyle, ViewStyle, StyleProp } from 'react-native';
+import type {
+  ComponentProps,
+  ComponentPropsWithRef,
+  ComponentType,
+} from 'react';
+import type {
+  ColorValue,
+  ImageStyle,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+} from 'react-native';
 
 /**
  * Union of all React Native style types
@@ -89,6 +99,15 @@ export interface AsProp<C extends ComponentType<any> = ComponentType<any>> {
 }
 
 /**
+ * Props of a component including its `ref`, which `ComponentProps` leaves out
+ * for classes. React Native's own components are classes in its older types.
+ */
+type PropsAndRef<C extends ComponentType<any>> =
+  'ref' extends keyof ComponentProps<C>
+    ? ComponentProps<C>
+    : ComponentPropsWithRef<C>;
+
+/**
  * Styled component props combine original props + as prop
  * AttrsP represents props provided by .attrs() which become optional
  */
@@ -96,17 +115,20 @@ export type StyledComponentProps<
   C extends ComponentType<any>,
   P = {},
   AttrsP = {},
-> = Omit<ComponentProps<C>, keyof P | keyof AttrsP> &
-  P &
-  Partial<AttrsP> &
-  AsProp;
+> = Omit<PropsAndRef<C>, keyof P | keyof AttrsP> & P & Partial<AttrsP> & AsProp;
 
 /**
- * What an interpolation gives: a value, or whole declarations as a string, a
- * style object or a css`` style. Falsy values add nothing.
+ * What an interpolation gives: a value, which may be a `PlatformColor` or a
+ * transform array, or whole declarations as a string, a style object or a css``
+ * style. Falsy values add nothing.
  */
 export type InterpolationValue =
-  StyleProp<StyleObject> | string | number | boolean;
+  | StyleProp<StyleObject>
+  | ColorValue
+  | ViewStyle['transform']
+  | string
+  | number
+  | boolean;
 
 /**
  * Interpolation function type

@@ -87,7 +87,8 @@ export function combineAttrs(
   // can see the props (including previous attrs results)
   return (props: PropsWithTheme) => {
     const baseResult = resolveAttrs(baseAttrs, props);
-    const propsWithBase = baseResult ? { ...props, ...baseResult } : props;
+    // Attrs are defaults, so a prop that was passed wins here as well.
+    const propsWithBase = baseResult ? { ...baseResult, ...props } : props;
     const childResult = resolveAttrs(childAttrs, propsWithBase);
 
     return {

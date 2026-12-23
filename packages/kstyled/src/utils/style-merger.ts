@@ -48,45 +48,38 @@ export function expandShorthandProperties(styleObj: any): any {
     return styleObj;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const result: any = {};
+  const result: Style = {};
+  for (const key of Object.keys(styleObj)) {
+    if (!/^(?:padding|margin)(?:Horizontal|Vertical)?$/.test(key)) {
+      result[key] = styleObj[key];
+    }
+  }
 
-  for (const key in styleObj) {
-    if (Object.prototype.hasOwnProperty.call(styleObj, key)) {
-      const value = styleObj[key];
+  for (const box of ['padding', 'margin']) {
+    const all: Style =
+      box in styleObj ? normalizeDeclaration(box, styleObj[box]) : {};
+    // Within one object React Native takes the most specific property that has
+    // a value, in whatever order they are written.
+    const expand = (side: string, axes: string[]) => {
+      const key = box + side;
+      const values = [key, ...axes.map((axis) => box + axis)]
+        .filter((name) => name in styleObj)
+        .map((name) => styleObj[name]);
+      if (key in all) {
+        values.push(all[key]);
+      }
+      if (values.length > 0) {
+        result[key] = values.find((value) => value != null) ?? values[0];
+      }
+    };
 
-      // Expand padding shorthand to all four sides
-      if (key === 'padding') {
-        Object.assign(result, normalizeDeclaration(key, value));
-      }
-      // Expand margin shorthand to all four sides
-      else if (key === 'margin') {
-        Object.assign(result, normalizeDeclaration(key, value));
-      }
-      // Expand paddingHorizontal to paddingLeft + paddingRight
-      else if (key === 'paddingHorizontal') {
-        result.paddingLeft = value;
-        result.paddingRight = value;
-      }
-      // Expand paddingVertical to paddingTop + paddingBottom
-      else if (key === 'paddingVertical') {
-        result.paddingTop = value;
-        result.paddingBottom = value;
-      }
-      // Expand marginHorizontal to marginLeft + marginRight
-      else if (key === 'marginHorizontal') {
-        result.marginLeft = value;
-        result.marginRight = value;
-      }
-      // Expand marginVertical to marginTop + marginBottom
-      else if (key === 'marginVertical') {
-        result.marginTop = value;
-        result.marginBottom = value;
-      }
-      // Keep all other properties as-is
-      else {
-        result[key] = value;
-      }
+    if (box in styleObj || `${box}Horizontal` in styleObj) {
+      expand('Left', ['Inline', 'Horizontal']);
+      expand('Right', ['Inline', 'Horizontal']);
+    }
+    if (box in styleObj || `${box}Vertical` in styleObj) {
+      expand('Top', ['BlockStart', 'Block', 'Vertical']);
+      expand('Bottom', ['BlockEnd', 'Block', 'Vertical']);
     }
   }
 

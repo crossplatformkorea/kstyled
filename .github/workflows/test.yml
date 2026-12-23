@@ -54,6 +54,10 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     needs: test
+    permissions:
+      contents: read
+      # Codecov takes the OIDC token of this job, so it needs no secret.
+      id-token: write
 
     steps:
       - name: Checkout code
@@ -92,7 +96,10 @@ jobs:
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
+        # The step that gets the token fails regardless of fail_ci_if_error.
+        continue-on-error: true
         with:
+          use_oidc: true
           files: ./packages/kstyled/coverage/lcov.info,./packages/babel-plugin-kstyled/coverage/lcov.info
           flags: unittests
           name: codecov-umbrella

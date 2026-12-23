@@ -98,6 +98,51 @@ describe('expandShorthandProperties', () => {
     });
   });
 
+  describe('one object with several padding properties', () => {
+    it('should let the most specific one win in any order', () => {
+      const sides = {
+        paddingTop: 4,
+        paddingRight: 16,
+        paddingBottom: 8,
+        paddingLeft: 16,
+      };
+      const parts = { paddingTop: 4, paddingHorizontal: 16, padding: 8 };
+
+      expect(expandShorthandProperties(parts)).toEqual(sides);
+      expect(
+        expandShorthandProperties(
+          Object.fromEntries(Object.entries(parts).reverse())
+        )
+      ).toEqual(sides);
+    });
+
+    it('should not lose the logical properties to a wider one', () => {
+      expect(
+        expandShorthandProperties({
+          paddingInline: 5,
+          paddingBlockStart: 2,
+          padding: 8,
+        })
+      ).toMatchObject({
+        paddingTop: 2,
+        paddingRight: 5,
+        paddingBottom: 8,
+        paddingLeft: 5,
+      });
+    });
+
+    it('should skip properties without a value', () => {
+      expect(
+        expandShorthandProperties({ marginTop: undefined, margin: 8 })
+      ).toEqual({
+        marginTop: 8,
+        marginRight: 8,
+        marginBottom: 8,
+        marginLeft: 8,
+      });
+    });
+  });
+
   describe('preserving other properties', () => {
     it('should reuse objects that do not contain shorthand properties', () => {
       const input = { backgroundColor: 'red', opacity: 0.8 };

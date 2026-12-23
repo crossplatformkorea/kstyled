@@ -111,7 +111,9 @@ export interface StyledFactory<
   (
     strings: TemplateStringsArray,
     ...interpolations: Array<
-      | Interpolation<P & { theme: import('../types').DefaultTheme }>
+      | Interpolation<
+          P & Partial<AttrsP> & { theme: import('../types').DefaultTheme }
+        >
       | InterpolationValue
     >
   ): StyledComponent<C, P, AttrsP>;
@@ -123,7 +125,9 @@ export interface StyledFactory<
   <NewP = {}>(
     strings: TemplateStringsArray,
     ...interpolations: Array<
-      | Interpolation<NewP & { theme: import('../types').DefaultTheme }>
+      | Interpolation<
+          NewP & Partial<AttrsP> & { theme: import('../types').DefaultTheme }
+        >
       | InterpolationValue
     >
   ): StyledComponent<C, NewP, AttrsP>;

@@ -3,7 +3,7 @@
 Compile `kstyled` and inline `css` templates to React Native style expressions.
 
 ```bash
-pnpm add -D babel-plugin-kstyled@0.5.0
+pnpm add -D babel-plugin-kstyled@0.5.1
 ```
 
 ```js
