@@ -4,10 +4,10 @@ import { styled } from '../styled';
 import { css } from '../css';
 import type { CompiledStyles, StyleMetadata } from '../types';
 import {
-  normalizeStyleDeclaration,
-  normalizeStyleProperty,
-  normalizeStyleValue,
-} from '../css-runtime-parser';
+  normalizeDeclaration as normalizeStyleDeclaration,
+  normalizeProperty as normalizeStyleProperty,
+  normalizeValue as normalizeStyleValue,
+} from '../css-core';
 import { mergeDynamicPatches } from '../utils/style-merger';
 
 jest.mock('../theme', () => {

@@ -1,10 +1,12 @@
 import type { ComponentType } from 'react';
+import { StyleSheet } from 'react-native';
 import type {
   ComponentWithMetadata,
   StyleMetadata,
   StyleValue,
 } from '../types/styled-types';
 import type { CompiledStyles } from '../types';
+import { overrideBelow, type Style } from '../css-core';
 
 /**
  * Type for React internal component representations
@@ -27,16 +29,6 @@ function isReactInternalComponent(
     component !== null &&
     ('$$typeof' in component || 'render' in component || 'type' in component)
   );
-}
-
-/**
- * Check if a component is an Animated component
- * Animated components are frozen objects
- */
-export function isAnimatedComponent(
-  component: ComponentType<unknown>
-): boolean {
-  return Object.isFrozen(component);
 }
 
 /**
@@ -109,6 +101,20 @@ export function extractBaseMetadata(
 }
 
 /**
+ * Flatten compiled styles into one object, for looking up what they set.
+ */
+export function flattenCompiledStyles(
+  compiledStyles: CompiledStyles | undefined,
+  styleKeys: string[] | undefined
+): Style {
+  return compiledStyles && styleKeys
+    ? (StyleSheet.flatten(
+        styleKeys.map((key) => compiledStyles[key]) as never
+      ) as Style) || {}
+    : {};
+}
+
+/**
  * Merge parent and child metadata
  */
 export function mergeMetadata(
@@ -123,6 +129,10 @@ export function mergeMetadata(
   } as CompiledStyles;
   const mergedStyleKeys = [...(baseMetadata.styleKeys || [])];
   const childStyles = childMetadata.compiledStyles;
+  const baseStyle = flattenCompiledStyles(
+    baseMetadata.compiledStyles,
+    baseMetadata.styleKeys
+  );
 
   for (const childKey of childMetadata.styleKeys || []) {
     if (
@@ -140,7 +150,19 @@ export function mergeMetadata(
       mergedKey = `${childKey}__${suffix++}`;
     }
 
-    mergedCompiledStyles[mergedKey] = childStyles[childKey];
+    // `padding: 16px` in the child must win over `padding: 4px 8px` in the
+    // parent, which compiles to the more specific per-side properties.
+    const childStyle = childStyles[childKey];
+    const overriding =
+      childStyle && typeof childStyle === 'object'
+        ? overrideBelow(childStyle as Style, baseStyle)
+        : childStyle;
+    mergedCompiledStyles[mergedKey] =
+      overriding === childStyle
+        ? childStyle
+        : (StyleSheet.create({ [mergedKey]: overriding as object })[
+            mergedKey
+          ] as CompiledStyles[string]);
     mergedStyleKeys.push(mergedKey);
   }
 
@@ -160,10 +182,10 @@ export function createStaticStylesArray(
   }
 
   if (styleKeys.length === 1) {
-    return compiledStyles[styleKeys[0]];
+    return compiledStyles[styleKeys[0]] as StyleValue;
   }
 
-  return styleKeys.map((key) => compiledStyles[key]);
+  return styleKeys.map((key) => compiledStyles[key]) as StyleValue;
 }
 
 /**

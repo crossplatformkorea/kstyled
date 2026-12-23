@@ -102,13 +102,13 @@ const Card = styled.View<{ $highlighted?: boolean }>`
 `;
 ```
 
-## Flexible unit handling
+## Units
 
-Unlike styled-components or emotion, kstyled supports **three different ways** to specify numeric values with units, giving you more flexibility:
+A numeric value can be written in three ways:
 
 ### 1. Number with px suffix (compile-time)
 
-The px unit is stripped at build time by the Babel plugin:
+The Babel plugin strips the unit at build time:
 
 ```tsx
 const Box = styled.View<{ $size?: 'small' | 'large' }>`
@@ -139,29 +139,29 @@ const Box = styled.View<{ $size?: 'small' | 'large' }>`
 `;
 ```
 
-### Comparison with other libraries
+### Other units
 
-| Feature | kstyled | styled-components | emotion |
-|---------|---------|-------------------|---------|
-| `${16}px` | ✅ Yes | ✅ Yes | ✅ Yes |
-| `${'16px'}` | ✅ Yes | ❌ No | ❌ No |
-| `${16}` | ✅ Yes | ❌ No | ❌ No |
-
-**Why this matters:**
-
-- **More forgiving**: Works with values from APIs or external sources that might return strings
-- **Better DX**: No need to parse `'16px'` to `16` manually
-- **Transform arrays**: Automatically handles `transform: [{ translateX: '10px' }]`
-
-### Supported units
-
-All CSS units are automatically normalized:
+`px`, `em`, `rem` and `pt` are dropped, not converted: React Native has no root
+font size, so `1.5em` means `1.5`. `%`, `vh`, `vw`, `deg` and `rad` stay part of
+the value:
 
 ```tsx
-const Text = styled.Text<{ $spacing?: string }>`
-  font-size: ${p => p.$spacing || '14px'};  // px
-  line-height: ${p => '1.5em'};              // em
-  letter-spacing: ${p => '0.5rem'};          // rem
+const Bar = styled.View<{ $progress: number; $angle: number }>`
+  width: ${p => p.$progress}%;
+  transform: rotate(${p => p.$angle}deg);
+`;
+```
+
+### Several values
+
+Interpolations can be combined in one declaration, and one interpolation can
+give a whole shorthand:
+
+```tsx
+const Control = styled.View<{ $spacing?: string }>`
+  margin: ${4}px ${8}px;
+  padding: ${p => p.$spacing || '12px 24px'};
+  border: 1px solid ${p => p.theme.colors.border};
 `;
 ```
 
@@ -170,7 +170,7 @@ const Text = styled.Text<{ $spacing?: string }>`
 Even nested transform objects are normalized:
 
 ```tsx
-const Animated = styled.View<{ $offset?: number }>`
+const Shifted = styled.View<{ $offset?: number }>`
   transform: ${p => [
     { translateX: `${p.$offset || 0}px` },
     { translateY: '10px' },
@@ -178,6 +178,27 @@ const Animated = styled.View<{ $offset?: number }>`
   ]};
 `;
 ```
+
+## Groups of declarations
+
+An interpolation in place of a declaration adds everything it contains. It can
+be a `css` style, a style object or a string. `false`, `null` and `undefined`
+add nothing:
+
+```tsx
+const raised = css`
+  shadow-color: #000;
+  shadow-opacity: 0.1;
+  elevation: 4;
+`;
+
+const Card = styled.View<{ $raised?: boolean }>`
+  padding: 16px;
+  ${p => p.$raised && raised}
+`;
+```
+
+Strings are parsed on the device, so prefer `css` or an object.
 
 ## Performance tip
 
@@ -188,8 +209,6 @@ For best performance, keep dynamic styles minimal. More static styles = better p
 const Button = styled.Pressable<{ $primary?: boolean }>`
   padding: 12px 24px;
   border-radius: 8px;
-  font-size: 16px;
-  font-weight: 600;
   background-color: ${p => p.$primary ? '#007AFF' : '#ccc'};
 `;
 
@@ -197,6 +216,5 @@ const Button = styled.Pressable<{ $primary?: boolean }>`
 const Button = styled.Pressable<{ $size?: number; $radius?: number }>`
   padding: ${p => p.$size || 12}px;
   border-radius: ${p => p.$radius || 8}px;
-  font-size: ${p => (p.$size || 12) + 4}px;
 `;
 ```

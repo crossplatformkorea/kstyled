@@ -8,6 +8,12 @@
       "outputs": ["dist/**", "lib/**", ".next/**", "build/**"],
       "env": ["NODE_ENV"]
     },
+    "babel-plugin-kstyled#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "../kstyled/src/css-core.ts"],
+      "outputs": ["dist/**"],
+      "env": ["NODE_ENV"]
+    },
     "typecheck": {
       "dependsOn": ["^build"],
       "cache": false

@@ -324,7 +324,7 @@ export function AppHeader() {
             </BrandMark>
             <BrandName>kstyled</BrandName>
             <VersionBadge>
-              <VersionText>0.4.1</VersionText>
+              <VersionText>0.5.0</VersionText>
             </VersionBadge>
           </BrandLockup>
           <ThemeToggle />

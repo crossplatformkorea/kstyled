@@ -47,7 +47,7 @@
       "type": "node-terminal",
       "name": "Run Babel Plugin Test",
       "request": "launch",
-      "command": "pnpm --filter @kstyled/babel-plugin-kstyled test",
+      "command": "pnpm --filter babel-plugin-kstyled test",
       "cwd": "${workspaceFolder}"
     },
     {

@@ -5,6 +5,7 @@ import type {
   CompiledStyle,
   CompiledStyles,
   Interpolation,
+  InterpolationValue,
   StyledComponent,
 } from '../types';
 
@@ -111,8 +112,7 @@ export interface StyledFactory<
     strings: TemplateStringsArray,
     ...interpolations: Array<
       | Interpolation<P & { theme: import('../types').DefaultTheme }>
-      | string
-      | number
+      | InterpolationValue
     >
   ): StyledComponent<C, P, AttrsP>;
 
@@ -124,8 +124,7 @@ export interface StyledFactory<
     strings: TemplateStringsArray,
     ...interpolations: Array<
       | Interpolation<NewP & { theme: import('../types').DefaultTheme }>
-      | string
-      | number
+      | InterpolationValue
     >
   ): StyledComponent<C, NewP, AttrsP>;
 }

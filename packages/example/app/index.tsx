@@ -230,7 +230,7 @@ export default function HomeScreen() {
           <WorkspaceKicker>LOCAL WORKSPACE</WorkspaceKicker>
           <WorkspaceTitle>Component workbench</WorkspaceTitle>
           <WorkspaceMeta>
-            {packageJson.version} / Expo 54 / {Platform.OS}
+            {packageJson.version} / Expo 58 / {Platform.OS}
           </WorkspaceMeta>
           <BuildStatus>
             <StatusItem>

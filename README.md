@@ -10,14 +10,14 @@ styled-components authoring model while extracting static declarations to
 `StyleSheet.create` and reducing dynamic templates to small native style
 patches.
 
-> `0.4.1` is the current stable release on the `latest` dist-tag. Install the
+> `0.5.0` is the current stable release on the `latest` dist-tag. Install the
 > runtime and compiler at the same version.
 
 ## Install
 
 ```bash
-pnpm add kstyled@0.4.1
-pnpm add -D babel-plugin-kstyled@0.4.1
+pnpm add kstyled@0.5.0
+pnpm add -D babel-plugin-kstyled@0.5.0
 ```
 
 Configure the compiler before plugins that must run last, such as Reanimated:
@@ -42,7 +42,7 @@ falling back to runtime parsing.
 import { Pressable, Text } from 'react-native';
 import { defineTheme, styled, ThemeProvider } from 'kstyled';
 
-const theme = defineTheme({
+const appTheme = {
   colors: {
     accent: '#0A7A55',
     accentPressed: '#075F43',
@@ -50,7 +50,20 @@ const theme = defineTheme({
   },
   space: { md: 12, lg: 16 },
   radii: { control: 8 },
-});
+};
+
+// Tell TypeScript about it, so that p.theme is checked and completed.
+type AppTheme = typeof appTheme;
+declare module 'kstyled' {
+  interface DefaultTheme {
+    colors: AppTheme['colors'];
+    space: AppTheme['space'];
+    radii: AppTheme['radii'];
+  }
+}
+
+// Defined from a plain object, because defineTheme itself reads DefaultTheme.
+const theme = defineTheme(appTheme);
 
 const Button = styled(Pressable)<{ $pressed?: boolean }>`
   min-height: 44px;
@@ -86,6 +99,7 @@ Inline `css` templates are compiled even when they are declared inside a
 component:
 
 ```tsx
+import { Text } from 'react-native';
 import { css } from 'kstyled';
 
 function Status({ active }: { active: boolean }) {
@@ -112,7 +126,7 @@ function Status({ active }: { active: boolean }) {
 - Includes an API-compatible runtime fallback with one actionable warning.
 
 See the [documentation](https://crossplatformkorea.github.io/kstyled),
-[0.4 release notes](https://crossplatformkorea.github.io/kstyled/releases/0.4.1),
+[0.5 release notes](https://crossplatformkorea.github.io/kstyled/releases/0.5.0),
 [changelog](./CHANGELOG.md), and [example app](./packages/example).
 
 ## License
