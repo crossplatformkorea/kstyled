@@ -58,6 +58,14 @@ const TABLE: Record<string, Row[]> = {
     { css: 'padding-inline: 4px;', style: { paddingInline: 4 } },
     { css: 'inset: 0;', style: { inset: 0 } },
     {
+      css: 'inset-inline: ${"4px 8px"};',
+      style: { insetInlineStart: 4, insetInlineEnd: 8 },
+    },
+    {
+      css: 'inset-block: ${"4px 8px"};',
+      style: { insetBlockStart: 4, insetBlockEnd: 8 },
+    },
+    {
       css: 'inset: 0 10px;',
       style: { top: 0, right: 10, bottom: 0, left: 10 },
     },
@@ -99,6 +107,14 @@ const TABLE: Record<string, Row[]> = {
       css: 'border: ${2}px solid ${"red"};',
       style: { borderWidth: 2, borderStyle: 'solid', borderColor: 'red' },
     },
+    { css: 'border: ${0};', style: { borderWidth: 0 } },
+    { css: 'border-top: ${0};', style: { borderTopWidth: 0 } },
+    { css: 'outline: ${0};', style: { outlineWidth: 0 } },
+    // As PlatformColor returns.
+    {
+      css: 'background: ${{ semantic: ["label"] }};',
+      style: { backgroundColor: { semantic: ['label'] } },
+    },
     { css: 'border-radius: ${8}px ${4}px;', style: radii(8, 4) },
     { css: 'border-radius: ${"8px 4px"};', style: radii(8, 4) },
   ],
@@ -106,24 +122,37 @@ const TABLE: Record<string, Row[]> = {
     { css: 'flex: 1;', style: { flex: 1 } },
     {
       css: 'flex: 1 1 auto;',
-      style: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto' },
+      style: { flex: 0, flexGrow: 1, flexShrink: 1, flexBasis: 'auto' },
     },
     {
       css: 'flex: 0 0 48px;',
-      style: { flexGrow: 0, flexShrink: 0, flexBasis: 48 },
+      style: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 48 },
     },
-    { css: 'flex: 2 0;', style: { flexGrow: 2, flexShrink: 0, flexBasis: 0 } },
+    {
+      css: 'flex: 2 0;',
+      style: { flex: 0, flexGrow: 2, flexShrink: 0, flexBasis: 0 },
+    },
     {
       css: 'flex: 1 30%;',
-      style: { flexGrow: 1, flexShrink: 1, flexBasis: '30%' },
+      style: { flex: 0, flexGrow: 1, flexShrink: 1, flexBasis: '30%' },
     },
     {
       css: 'flex: none;',
-      style: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+      style: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+    },
+    // With `flex: 1` left in place, Yoga would take the auto basis as 0.
+    {
+      css: 'flex: 1; flex: none;',
+      style: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
     },
     {
+      css: 'flex: 1; flex: ${"none"};',
+      style: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+    },
+    { css: 'flex: none; flex: 1;', style: { flex: 1 } },
+    {
       css: 'flex: ${"0 1 auto"};',
-      style: { flexGrow: 0, flexShrink: 1, flexBasis: 'auto' },
+      style: { flex: 0, flexGrow: 0, flexShrink: 1, flexBasis: 'auto' },
     },
     {
       css: 'flex-flow: row wrap;',
@@ -368,6 +397,62 @@ const TABLE: Record<string, Row[]> = {
     { css: '', style: {} },
   ],
   'declaration order': [
+    {
+      css: 'border-top: ${"1px solid red"}; border: ${"2px solid"};',
+      style: { borderWidth: 2, borderStyle: 'solid' },
+    },
+    // A shorthand also resets what it leaves out.
+    {
+      css: '${{ lineHeight: 20 }}; font: ${"12px Arial"};',
+      style: {
+        fontStyle: 'normal',
+        fontWeight: 'normal',
+        fontSize: 12,
+        fontFamily: 'Arial',
+      },
+    },
+    {
+      css: '${{ paddingInlineStart: 9 }}; padding: ${"1px 2px"};',
+      style: sides('padding', [1, 2]),
+    },
+    {
+      css: 'top: 4px; inset-block: 1px 2px;',
+      style: { insetBlockStart: 1, insetBlockEnd: 2 },
+    },
+    {
+      css: 'margin: 3px 4px; margin-block: ${"1px 2px"};',
+      style: {
+        marginLeft: 4,
+        marginRight: 4,
+        marginBlockStart: 1,
+        marginBlockEnd: 2,
+      },
+    },
+    {
+      css: 'inset-block-start: 4px; inset-block: 8px;',
+      style: { insetBlock: 8 },
+    },
+    { css: 'left: 4px; inset-inline: ${8}px;', style: { insetInline: 8 } },
+    {
+      css: 'inset-block: ${"1px 2px"}; inset-block-start: 6px;',
+      style: { insetBlockStart: 6, insetBlockEnd: 2 },
+    },
+    {
+      css: 'border-block-start-color: red; border-block-color: blue;',
+      style: { borderBlockColor: 'blue' },
+    },
+    {
+      css: 'border-bottom: 1px solid ${"red"}; border: none;',
+      style: { borderWidth: 0, borderBottomColor: 'red' },
+    },
+    {
+      css: 'border-top: 1px dashed ${"red"}; border: 2px solid blue;',
+      style: { borderWidth: 2, borderStyle: 'solid', borderColor: 'blue' },
+    },
+    {
+      css: 'text-decoration: ${"underline red"}; text-decoration-color: blue;',
+      style: { textDecorationLine: 'underline', textDecorationColor: 'blue' },
+    },
     { css: 'color: red; color: blue;', style: { color: 'blue' } },
     { css: 'padding-top: 4px; padding: 8px;', style: { padding: 8 } },
     {
@@ -589,6 +674,16 @@ describe('random declaration mixes', () => {
   });
 });
 
+test('compiled values may be declared later in the module', () => {
+  // The documentation says that plain values are read on each render. Reading
+  // them at the definition instead would throw here.
+  const Component = evaluate(
+    'const result = styled(View)`width: ${size}px;`; const size = 4;',
+    'compiled'
+  );
+  expect(effective(hostProps(Component).style)).toEqual({ width: 4 });
+});
+
 describe.each(MODES)('component contract (%s)', (mode: Mode) => {
   const styleOf = (Component: React.ElementType, props = {}) =>
     effective(hostProps(Component, props).style);
@@ -622,6 +717,29 @@ describe.each(MODES)('component contract (%s)', (mode: Mode) => {
         'padding: ${() => 1}px; padding-top: ${() => 2}px;',
         'padding: ${() => 3}px;',
         { padding: 3 },
+      ],
+      [
+        'border: 1px solid red;',
+        'border: ${() => 0};',
+        {
+          borderWidth: 0,
+          borderStyle: 'solid',
+          borderColor: 'red',
+        },
+      ],
+      [
+        'top: 0; bottom: 0;',
+        'inset-block: 8px;',
+        {
+          top: 8,
+          bottom: 8,
+          insetBlock: 8,
+        },
+      ],
+      [
+        'flex: 1;',
+        'flex: none;',
+        { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
       ],
       [
         'flex: 1 1 auto;',
@@ -674,6 +792,24 @@ describe.each(MODES)('component contract (%s)', (mode: Mode) => {
     ).toEqual(effective({ padding: 1, borderRadius: 2, borderWidth: 3 }));
   });
 
+  test('one style object follows React Native, several follow their order', () => {
+    const Component = evaluate(
+      'const result = styled(View)`padding: 1px 2px; margin: 3px;`;',
+      mode
+    );
+    expect(
+      styleOf(Component, {
+        style: { paddingHorizontal: 16, marginTop: 5, padding: 8, margin: 4 },
+      })
+    ).toEqual({
+      ...sides('padding', [8, 16]),
+      ...sides('margin', [5, 4, 4]),
+    });
+    expect(
+      styleOf(Component, { style: [{ paddingTop: 4 }, { padding: 8 }] })
+    ).toEqual({ ...sides('padding', [8]), ...sides('margin', [3]) });
+  });
+
   test('a style function receives the interaction state', () => {
     for (const css of ['opacity: 1;', 'opacity: ${() => 1};']) {
       const Component = evaluate(
@@ -710,6 +846,22 @@ describe.each(MODES)('component contract (%s)', (mode: Mode) => {
       accessibilityLabel: 'x4',
     });
     expect(effective(props.style)).toEqual({ opacity: 1 });
+  });
+
+  test('a chained attrs function sees the prop that was passed', () => {
+    for (const chain of [
+      'styled(View).attrs({ $size: 1 })',
+      'styled(styled(View).attrs({ $size: 1 })`opacity: 1;`)',
+    ]) {
+      const Component = evaluate(
+        `const result = ${chain}.attrs((p) => ({ testID: 's' + p.$size }))\`
+           width: \${(p) => p.$size}px;
+         \`;`,
+        mode
+      );
+      expect(hostProps(Component).testID).toBe('s1');
+      expect(hostProps(Component, { $size: 5 }).testID).toBe('s5');
+    }
   });
 
   test('refs reach the host and transient props do not', () => {

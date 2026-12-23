@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.5.1 - 2026-12-23
+
+### Fixed
+
+- `flex: none` and other `flex` values with an `auto` basis no longer collapse a
+  view to zero when they override `flex: 1`. They now also set `flex: 0`.
+- Compiled `css` templates keep both values of an interpolated `inset-inline` or
+  `inset-block`, as in `inset-inline: ${'4px 8px'}`.
+- `inset-block`, `inset-inline` and `border-block-color` replace earlier
+  declarations, and those of a parent, for the sides they cover.
+  `margin-block` and `padding-block` with two values do so too.
+- A `border`, `border-width` or `border-color` after an interpolated single side,
+  as in `border-top: 1px solid ${color}; border: none;`, wins. So does a
+  `text-decoration-color` after an interpolated `text-decoration`.
+- In compiled `css` templates, an interpolated shorthand after an interpolated
+  group of declarations resets everything it covers, as at runtime.
+- `border: ${0}`, `border-top: ${0}` and `outline: ${0}` remove the line, like
+  `border: 0`. They used to give a property that React Native ignores.
+- `background: ${color}` works with a `PlatformColor`.
+- In one `style` object, the more specific `padding` or `margin` property wins in
+  any order, as in React Native: `{ paddingHorizontal: 16, padding: 8 }` gives
+  `16` at the left and right instead of `8`. Between the objects of a `style`
+  array, the later one still wins.
+- A chained `.attrs()` function sees the prop that was passed, not the default of
+  an earlier `.attrs()`.
+
+### Types
+
+- Accept `ref` on styled class components. React Native 0.86 and older declare
+  `View` and the other components as classes.
+- Interpolations see the props that `.attrs<Props>()` declares, as the
+  documentation shows.
+- Interpolations accept a `PlatformColor` and a `transform` array.
+
+### Documentation and packaging
+
+- Say when an interpolation that is not a function is evaluated.
+- Include the license in both packages.
+
 ## 0.5.0 - 2026-12-23
 
 The Babel plugin and the runtime parser now share one implementation of what a

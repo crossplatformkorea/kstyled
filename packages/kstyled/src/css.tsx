@@ -10,7 +10,12 @@ import {
   overrideBelow,
   type Style,
 } from './css-core';
-import { composeStyles, parseCSS, resolveMixin } from './css-runtime-parser';
+import {
+  composeStyles,
+  normalizePart,
+  parseCSS,
+  resolveMixin,
+} from './css-runtime-parser';
 
 let didWarnAboutRuntimeFallback = false;
 
@@ -71,7 +76,9 @@ interface CssFactory {
   /** @internal Used by babel-plugin-kstyled for dynamic shorthands. */
   __normalizeStyleDeclaration(
     property: string,
-    value: any
+    value: any,
+    /** Set when the result goes to `__compose`. */
+    isPart?: boolean
   ): Record<string, any>;
 
   /** @internal Used by babel-plugin-kstyled for interpolated declarations. */
@@ -135,8 +142,15 @@ export const css: CssFactory = Object.assign(
     }
   },
   {
-    __normalizeStyleDeclaration: (property: string, value: any) =>
-      orSkip(() => normalizeDeclaration(property, value), {}),
+    __normalizeStyleDeclaration: (
+      property: string,
+      value: any,
+      isPart?: boolean
+    ) =>
+      orSkip(
+        () => (isPart ? normalizePart : normalizeDeclaration)(property, value),
+        {}
+      ),
     __normalizeStyleValue: (property: string, value: any) =>
       orSkip(() => normalizeProperty(property, value), undefined),
     __mixin: resolveMixin,

@@ -98,7 +98,7 @@ const config: Config = {
             },
             {
               label: 'Release notes',
-              to: '/kstyled/releases/0.5.0',
+              to: '/kstyled/releases/0.5.1',
             },
             {
               label: 'Blog',

@@ -11,6 +11,7 @@ import {
   SlotText,
   assignStyle,
   joinTemplate,
+  normalizeDeclaration,
   normalizeStyles,
   parseTemplate,
   type DynamicEntry,
@@ -47,11 +48,28 @@ export function resolveMixin(input: any, props: any): Style {
     : {};
 }
 
+/**
+ * Stands for a shorthand that was expanded, so that `composeStyles` still
+ * clears everything the shorthand replaces: `font` also resets `lineHeight`.
+ */
+const EXPANDED = Object.freeze({});
+
+/** @internal Normalize a declaration that `composeStyles` gets as a part. */
+export function normalizePart(property: string, value: any): Style {
+  const style = normalizeDeclaration(property, value);
+  return property in style ? style : { [property]: EXPANDED, ...style };
+}
+
 /** @internal Join parts of a dynamic style, so that later ones win. */
 export function composeStyles(parts: Style[]): Style {
   const result: Style = {};
   for (const part of parts) {
     assignStyle(result, part);
+    for (const key of Object.keys(part)) {
+      if (part[key] === EXPANDED) {
+        delete result[key];
+      }
+    }
   }
   return result;
 }

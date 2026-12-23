@@ -86,10 +86,24 @@ const COVERS: Record<string, string[]> = {
       'InlineEnd',
     ]),
   ],
+  insetBlock: ['insetBlockStart', 'insetBlockEnd', 'top', 'bottom'],
+  insetInline: [
+    'insetInlineStart',
+    'insetInlineEnd',
+    'left',
+    'right',
+    'start',
+    'end',
+  ],
   borderWidth: suffixed('border', [...SIDES, 'Start', 'End'], 'Width'),
   borderColor: suffixed(
     'border',
     [...SIDES, 'Start', 'End', 'Block', 'BlockStart', 'BlockEnd'],
+    'Color'
+  ),
+  borderBlockColor: suffixed(
+    'border',
+    ['BlockStart', 'BlockEnd', 'Top', 'Bottom'],
     'Color'
   ),
   borderRadius: suffixed(
@@ -119,6 +133,9 @@ const COVERS: Record<string, string[]> = {
 const MIXED =
   /^(?:border(?:Top|Right|Bottom|Left|Start|End)?|outline|textShadow|font|background|flexFlow)$/;
 
+/** Shorthands of a width, a style and a color. */
+const LINE = /^(?:border(?:Top|Right|Bottom|Left|Start|End)?|outline)$/;
+
 /** Shorthands whose single dynamic value is always written per side. */
 const PER_SIDE: Record<string, string[]> = {};
 
@@ -144,13 +161,30 @@ for (const box of ['padding', 'margin']) {
   PER_SIDE[`${box}Vertical`] = suffixed(box, ['Top', 'Bottom']);
 }
 
+// React Native lets `marginTop` win over `marginBlockStart` in any order.
+for (const [box, top, bottom] of [
+  ['padding', 'paddingTop', 'paddingBottom'],
+  ['margin', 'marginTop', 'marginBottom'],
+  ['inset', 'top', 'bottom'],
+]) {
+  COVERS[`${box}BlockStart`] = [top];
+  COVERS[`${box}BlockEnd`] = [bottom];
+}
+
 for (const side of ['', ...SIDES, 'Start', 'End']) {
   const width = `border${side}Width`;
   const color = `border${side}Color`;
   COVERS[`border${side}`] = [
     width,
     color,
-    ...(side ? [] : ['borderStyle', ...COVERS[width], ...COVERS[color]]),
+    ...(side
+      ? []
+      : [
+          'borderStyle',
+          ...suffixed('border', [...SIDES, 'Start', 'End']),
+          ...COVERS[width],
+          ...COVERS[color],
+        ]),
   ];
 }
 
@@ -167,6 +201,15 @@ export function replacedBy(key: string): string[] {
 
 const replaces = (key: string, other: string): boolean =>
   key === other || Boolean(coversOf(key)?.includes(other));
+
+/** Every property that a dynamic value of `key` can end up setting. */
+const reachedBy = (key: string): string[] =>
+  key === 'textDecorationLine'
+    ? [key, 'textDecorationStyle', 'textDecorationColor']
+    : /^border(?:Top|Right|Bottom|Left|Start|End)$/.test(key)
+      ? // React Native has one border style for all sides.
+        [...replacedBy(key), 'borderStyle']
+      : replacedBy(key);
 
 /** Write declarations over `target` so that the later one wins, as in CSS. */
 export function assignStyle(target: Style, style: Style): void {
@@ -379,6 +422,9 @@ const expandLine: Expander = (value, key) => {
 
 const expandFlex: Expander = (value) => {
   const flex = (grow: any, shrink: any, basis: any): Style => ({
+    // Yoga reads `flexBasis: 'auto'` as 0 while a `flex: 1` from below shows
+    // through, and arrays of styles cannot remove a property.
+    flex: 0,
     flexGrow: grow,
     flexShrink: shrink,
     flexBasis: basis,
@@ -792,6 +838,12 @@ function resolveValue(key: string, input: any, props: any): Resolved {
     value = undefined;
   } else if (key === 'fontWeight') {
     value = typeof value === 'number' ? String(value) : value;
+  } else if (typeof value === 'number' && LINE.test(key)) {
+    // `border: ${0}` means the same as `border: 0`.
+    return resolveValue(key, String(value), props);
+  } else if (key === 'background' && value && typeof value === 'object') {
+    // A PlatformColor. React Native has no `background` property.
+    return { style: { backgroundColor: value } };
   } else {
     value = normalizeValue(value, props);
   }
@@ -838,6 +890,7 @@ export function normalizeStyles(source: Style, props?: any): Style {
       typeof input === 'number' &&
       key !== 'fontWeight' &&
       !own(PER_SIDE, key) &&
+      !LINE.test(key) &&
       !coversPart(source, key)
     ) {
       continue;
@@ -958,9 +1011,15 @@ export function parseTemplate(css: string): ParsedTemplate {
       (entry) => entry.key === null || !replaces(key, entry.key)
     );
     // The dynamic style is applied on top of the static one. A declaration
-    // that follows a wider dynamic one has to move there to stay on top.
+    // that shares a property with an earlier dynamic one, such as
+    // `border-width` after `border-top`, has to move there to stay on top.
+    const replaced = replacedBy(key);
     if (
-      dynamic.some((entry) => entry.key === null || replaces(entry.key, key))
+      dynamic.some(
+        (entry) =>
+          entry.key === null ||
+          reachedBy(entry.key).some((reached) => replaced.includes(reached))
+      )
     ) {
       dynamic.push({ key, value });
     } else {

@@ -110,11 +110,16 @@ const Button = styled.Pressable`
 
 <Button $variant="primary" />;
 
-// ❌ Wrong - evaluated once, when the module loads
+// ❌ Wrong - not a function, so it never sees the props
 const Button = styled.Pressable`
   background-color: ${variant === 'primary' ? 'blue' : 'gray'};
 `;
 ```
+
+Use values that are not functions only for constants. Compiled components read
+such an expression again on every render, but the runtime fallback reads it once,
+when the component is defined, so `${Math.random()}` or a variable that changes
+gives different results.
 
 ### `css` misses its theme colors
 
