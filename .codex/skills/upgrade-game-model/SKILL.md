@@ -144,7 +144,7 @@ Then:
    the review bot is rate limited, say so and read the diff once more yourself.
 3. Squash merge with `--delete-branch` and `--match-head-commit <sha>`. Never skip
    hooks and never turn on auto-merge.
-4. When nothing changed that users install, stop here: no release.
+4. When nothing changed that users install, skip the release and go to section 8.
 5. Otherwise run `publish.yml` with `tag=latest`: first `dry_run=true`, then `false`.
 6. Confirm it from outside: `npm view kstyled version`,
    `npm view babel-plugin-kstyled version`, and https://crossplatformkorea.github.io/kstyled/.
@@ -163,7 +163,8 @@ Then:
    in the report.
 3. Stop the servers, simulators and browser tabs you started, and remove temporary
    folders and your worktree. Return to `main` and fast-forward it: `git status` is
-   clean and `HEAD` equals `origin/main`.
+   clean and `HEAD` equals `origin/main`. A checkout that held someone's work before
+   you came stays exactly as it was; say so in the report.
 4. Report in the language of the request: what got better and why it matters,
    the released versions with their links, what was not verified, and what waits for a decision.
 
