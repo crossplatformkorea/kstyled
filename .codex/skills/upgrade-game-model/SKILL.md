@@ -28,8 +28,9 @@ choices and record them in the PR. These still need the maintainer:
 ## 1. Take Stock
 
 1. `git status`, stashes and branches first. Someone may be halfway through
-   something: do not delete, stash or commit work you did not make. Then update
-   `main` and create a `chore/<kebab-case>` branch.
+   something: do not delete, stash or commit work you did not make, and use a
+   separate worktree when the checkout holds any. Then fetch and create a
+   `chore/<kebab-case>` branch from `origin/main`.
 2. Read `README.md` and `CONTRIBUTING.md`, `.github/workflows` and the last release notes. They outrank
    this file where they disagree; then correct this file.
 3. Read the previous pass: merged PRs whose body names this skill, with what they
@@ -129,32 +130,41 @@ a release install both packed files in a copy of cpk-ui, and run its `tsc`, `tes
 
 ## 7. Ship
 
+Before the merge, in the PR:
+
+- For a release: both packages bumped to the same version, and `CHANGELOG.md`.
+- Correct this file where the run showed a wrong or missing step. What only shows
+  after the merge gets a small PR of its own.
+
+Then:
+
 1. Open one PR and name this skill in its body, so the next pass finds it. List the
    fixes by effect on a user, the version table, and what stays unverified.
 2. When the checks are green, read the review comments and fix the real ones. If
    the review bot is rate limited, say so and read the diff once more yourself.
-   Then squash merge with `--delete-branch` and `--match-head-commit <sha>`. Never
-   skip hooks and never turn on auto-merge.
-3. Bump both packages to the same version and write `CHANGELOG.md` in the PR. After the
-   merge run `publish.yml` with `tag=latest`: first `dry_run=true`, then `false`.
-4. Confirm it from outside: `npm view kstyled version`,
+3. Squash merge with `--delete-branch` and `--match-head-commit <sha>`. Never skip
+   hooks and never turn on auto-merge.
+4. When nothing changed that users install, stop here: no release.
+5. Otherwise run `publish.yml` with `tag=latest`: first `dry_run=true`, then `false`.
+6. Confirm it from outside: `npm view kstyled version`,
    `npm view babel-plugin-kstyled version`, and https://crossplatformkorea.github.io/kstyled/.
    npm can show the old version for several minutes: look for `+ kstyled@<version>` in
    the log before you suspect a failure, and never publish twice.
-5. cpk-ui and expo-template-cpk use kstyled and are released after it. Say so in the
-   report when they have to follow.
+7. cpk-ui and expo-template-cpk use kstyled. Say in the report when they have to follow.
 
 ## 8. Finish
 
-1. Close PRs that the merge replaced and issues that the release fixed, each with a
-   short comment that names the version.
-2. Before deleting any other branch, check that nothing is lost: its PR is merged,
-   or its diff to `main` is empty.
+1. Close your own or a bot's PRs that the merge replaced, and issues that the release
+   fixed, each with a short comment that names the version. Somebody else's PR is the
+   maintainer's decision.
+2. Delete this pass's branch here and on GitHub. Delete another leftover branch only
+   when its tip now is the head commit of its merged PR
+   (`gh pr view <branch> --json state,headRefOid`). Leave every other one and name it
+   in the report.
 3. Stop the servers, simulators and browser tabs you started, and remove temporary
-   folders. Return to `main` and fast-forward it. `git status` is clean, `HEAD`
-   equals `origin/main`, and no other branch is left.
-4. Correct this file where the run showed a wrong or missing step, in the same PR.
-5. Report in the language of the request: what got better and why it matters,
+   folders and your worktree. Return to `main` and fast-forward it: `git status` is
+   clean and `HEAD` equals `origin/main`.
+4. Report in the language of the request: what got better and why it matters,
    the released versions with their links, what was not verified, and what waits for a decision.
 
 ## Lessons
