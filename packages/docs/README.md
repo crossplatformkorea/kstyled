@@ -2,6 +2,11 @@
 
 This directory contains the documentation website for kstyled.
 
+## Requirements
+
+Node.js 20.19 or later in version 20, or 22.12 or later (`>=20.19 <21 || >=22.12`).
+Older versions cannot load `parse5` 8, which the build uses.
+
 ## Development
 
 ```bash
