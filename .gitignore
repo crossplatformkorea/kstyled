@@ -67,3 +67,6 @@ dist-test/
 # Remove ios and android example folders
 packages/example/ios
 packages/example/android
+
+# Notes of the loop-enhance skill
+/tmp/
