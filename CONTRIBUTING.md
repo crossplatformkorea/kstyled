@@ -481,7 +481,6 @@ If you have questions, please:
 
 1. Check the [README](README.md)
 2. Check the [Documentation](https://crossplatformkorea.github.io/kstyled) (includes Troubleshooting guide)
-3. Open a [Discussion](https://github.com/crossplatformkorea/kstyled/discussions)
-4. File an [Issue](https://github.com/crossplatformkorea/kstyled/issues)
+3. Open an [Issue](https://github.com/crossplatformkorea/kstyled/issues)
 
 Thank you for contributing! 🎉
